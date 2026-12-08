@@ -5,7 +5,6 @@ export function validateEnvironment(
     'MONGODB_URI',
     'JWT_ACCESS_SECRET',
     'JWT_REFRESH_SECRET',
-    'FRONTEND_URL',
   ];
 
   for (const key of required) {
@@ -23,6 +22,17 @@ export function validateEnvironment(
     throw new Error('JWT access and refresh secrets must be different');
   }
 
+  // The frontend's address comes from FRONTEND_PORT (local development). FRONTEND_URL can override it,
+  // for example with a deployed domain.
+  if (typeof environment.FRONTEND_URL !== 'string' || !environment.FRONTEND_URL) {
+    const frontendPort = Number(environment.FRONTEND_PORT);
+    if (!Number.isInteger(frontendPort) || frontendPort < 1 || frontendPort > 65_535) {
+      throw new Error(
+        'Set FRONTEND_PORT (1-65535), or FRONTEND_URL, so the API knows where the frontend runs',
+      );
+    }
+    environment.FRONTEND_URL = `http://127.0.0.1:${frontendPort}`;
+  }
   let frontendUrl: URL;
   try {
     frontendUrl = new URL(environment.FRONTEND_URL as string);
