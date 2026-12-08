@@ -1,0 +1,125 @@
+# Tutoring Platform API
+
+Express/Node.js API for the React tutoring portal. The API stores users,
+children, teacher/student links, courses, enrollments, curriculum, availability,
+classes, assignments, quizzes, invoices, payments, announcements, and audit
+records in MongoDB through Mongoose.
+
+## Requirements and setup
+
+Requirements: Node.js 22+ and MongoDB configured as a replica set. Transactions
+are used for account/student provisioning, enrollment/invoice creation, and
+class completion/payment creation.
+
+For a fresh local single-node replica set, start MongoDB with `--replSet rs0`
+and initialize it once:
+
+```powershell
+New-Item -ItemType Directory -Force C:\data\db
+mongod --replSet rs0 --dbpath C:\data\db --bind_ip 127.0.0.1
+mongosh "mongodb://127.0.0.1:27017/admin" --eval "rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27017'}]})"
+```
+
+Keep `mongod` running. Copy `.env.example` to `.env` in this `server` folder,
+then set different random JWT secrets of at least 32 characters and configure
+`MONGODB_URI`. The API verifies replica-set support on startup.
+
+Install backend dependencies and run the API from this directory:
+
+```powershell
+npm install
+npm run start:dev
+```
+
+`npm start` runs the production build in `dist`. Build it first with
+`npm run build`. The API listens on `http://127.0.0.1:3000/api/v1` by default.
+
+For the frontend, open a separate terminal in `client` and run `npm install`
+followed by `npm run dev`.
+
+To provision a teacher from this directory (the password is entered without
+echoing):
+
+```sh
+npm run seed:teacher -- --email teacher@example.com --name "Teacher Name"
+```
+
+For an existing database that has the old unique teacher-role index, run:
+
+```sh
+npm run migrate:multi-teacher
+```
+
+For S3 assets uploaded before stable object URLs were stored in MongoDB, run:
+
+```powershell
+npm run migrate:s3-object-urls
+```
+
+## API overview
+
+All endpoints are under `/api/v1`.
+
+- `auth`: login, refresh, logout, current account, and password change.
+- `enquiries`: public enquiry submission.
+- `audit`: authenticated, actor-scoped audit history with date/action/entity
+  filters and bounded pagination.
+- `teacher`: dashboard, students and links, courses/curriculum and asset
+  uploads, enrollments, availability, classes, assignments/review, quizzes,
+  invoices/payments, and announcements.
+- `parent`: dashboard, children and teacher links, courses/curriculum,
+  booking/classes, homework, quizzes, materials, progress, invoices, and
+  announcements.
+
+Request bodies are validated and unknown fields are rejected. Role ownership is
+enforced in service queries as well as by route middleware. Children do not
+have login accounts; a parent account can manage each of its children.
+
+Teacher lesson slides and expected-result images are stored in an S3-compatible
+bucket. Configure `S3_BUCKET`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY`;
+set `S3_ENDPOINT` for services such as MinIO, `S3_REGION` for the bucket region,
+and `S3_FORCE_PATH_STYLE` when required by the provider. Asset reads use signed
+URLs controlled by `S3_SIGNED_URL_TTL_SECONDS` (60–3600 seconds). Uploads go
+through the API, are limited to 25 MB, and accept PDF/PPT/PPTX slides or
+JPG/PNG/WebP expected-result images. These S3 values are only required when an
+asset is uploaded or retrieved.
+
+MongoDB stores a stable, unsigned S3 object URL alongside each asset key
+(`LessonResource.url` or `Lesson.expectedImageUrl`). These stored URLs are object
+locations, not public download links. Authorized API responses continue to
+receive short-lived signed URLs.
+
+API errors use `{ statusCode, message, code, field? }`; unexpected internal
+errors return a safe generic message while details are logged server-side.
+
+## Student onboarding email
+
+Set `SENDGRID_API_KEY` and `SENDGRID_FROM_EMAIL` in `server/.env`; the sender
+address must be verified in SendGrid. `SENDGRID_FROM_NAME` is optional and
+defaults to `CodeCraft`. When a teacher creates a new parent login, the one-time
+password and sign-in link are emailed to the parent email address. Adding a
+learner to an established parent account sends a notification without changing
+that account's password. If the parent has not yet changed their initial
+one-time password, a teacher can resend the invitation from the learner list;
+this rotates the temporary password and refreshes its seven-day expiry. If
+delivery fails, the learner remains registered and the API reports
+`emailSent: false`; the one-time password remains available to the teacher for
+secure manual delivery.
+
+## Audit records
+
+Mutations made through Mongoose model save/create/update/delete operations are
+written to the `audit_logs` collection with actor, action, entity, timestamp,
+request metadata, and redacted before/after changes. The audit insert uses the
+same MongoDB session as the mutation when one is present. Audit history is
+currently exposed to the actor who performed the mutation; reads are not logged.
+
+## Validation
+
+Run from this directory:
+
+```sh
+npm run build
+npm test
+npm run lint
+```
