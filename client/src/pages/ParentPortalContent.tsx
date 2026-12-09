@@ -68,6 +68,10 @@ function ParentHome({ accessToken, childId }: Props) {
   const query = useGetParentDashboardQuery(childId, { skip: !accessToken })
   const data = asObject(query.data)
   const stats = asObject(data.stats)
+  // One figure per currency, e.g. "₹1,500.00 · $40.00"; a plain zero when nothing is owed.
+  const outstandingText = asArray(stats.outstanding)
+    .map((entry) => displayMoney(entry.amountCents, valueText(entry.currency, 'USD')))
+    .join(' · ') || displayMoney(0, 'USD')
   const nextClass = asObject(data.nextClass)
   const course = asObject(nextClass.courseId)
   const teacher = asObject(nextClass.teacherId)
@@ -81,7 +85,7 @@ function ParentHome({ accessToken, childId }: Props) {
             <article className="reference-stat"><span>Attendance</span><strong>{valueText(stats.attendancePercent, '0')}%</strong></article>
             <article className="reference-stat"><span>Pending homework</span><strong>{valueText(stats.pendingHomework, '0')}</strong></article>
             <article className="reference-stat"><span>Quizzes to take</span><strong>{valueText(stats.quizzesToTake, '0')}</strong></article>
-            <article className="reference-stat"><span>Outstanding</span><strong>{displayMoney(stats.outstandingCents)}</strong></article>
+            <article className="reference-stat"><span>Outstanding</span><strong>{outstandingText}</strong></article>
           </section>
           <Panel title="Next class">
             {data.nextClass !== null && data.nextClass !== undefined ? (

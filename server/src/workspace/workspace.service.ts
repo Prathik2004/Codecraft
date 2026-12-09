@@ -480,7 +480,7 @@ export class WorkspaceService {
           attendancePercent: 0,
           pendingHomework: 0,
           quizzesToTake: 0,
-          outstandingCents: 0,
+          outstanding: [],
         },
         nextClass: null,
         announcements: [],
@@ -510,14 +510,16 @@ export class WorkspaceService {
         .lean()
         .exec(),
       this.countParentPendingHomework(parentId, childIds),
-      this.invoices.aggregate<{ amountCents: number }>([
+      // Teachers bill in their own currency, so a parent with two teachers can owe in two.
+      this.invoices.aggregate<{ _id: string | null; amountCents: number }>([
         {
           $match: {
             parentId,
             status: InvoiceStatus.PENDING,
           },
         },
-        { $group: { _id: null, amountCents: { $sum: '$amountCents' } } },
+        { $group: { _id: '$currency', amountCents: { $sum: '$amountCents' } } },
+        { $sort: { _id: 1 } },
       ]),
       this.enrollments
         .find({ childId: { $in: childIds }, isActive: true })
@@ -605,7 +607,10 @@ export class WorkspaceService {
           : 0,
         pendingHomework,
         quizzesToTake,
-        outstandingCents: outstanding[0]?.amountCents ?? 0,
+        outstanding: outstanding.map((entry) => ({
+          currency: entry._id || 'USD',
+          amountCents: entry.amountCents,
+        })),
       },
       nextClass: nextClass[0] ?? null,
       announcements,

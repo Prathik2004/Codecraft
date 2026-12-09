@@ -856,3 +856,44 @@
 .onboarding-secondary { border: 1px solid var(--ref-border); color: var(--ref-text); background: rgba(255, 255, 255, .05); }
 .portal-form-grid select { width: 100%; min-height: 40px; padding: 9px 11px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 10px; color: var(--ref-text); background: rgba(15, 16, 18, .45); font: 13px var(--ref-font); }
 @media (max-width: 720px) { .onboarding-steps { grid-template-columns: 1fr; } .onboarding-nav .portal-muted { order: 3; flex-basis: 100%; } }
+
+/* Safety net for portal buttons: whatever container a button sits in, it gets the shared base look.
+   :where() keeps specificity at zero, so the specific styles above still win where they apply. */
+:where(button.portal-button-secondary, button.portal-button-danger, button.portal-modal-close),
+:where(.portal-panel, .portal-modal) :where(button[type="submit"], .portal-list-item button:not([class])) {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border: 1px solid var(--ref-border);
+  border-radius: 10px;
+  font: 700 13px var(--ref-font);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background .18s, border-color .18s, transform .18s, opacity .18s;
+}
+:where(.portal-panel, .portal-modal) :where(button[type="submit"], .portal-list-item button:not([class])) {
+  color: #fff;
+  border-color: rgba(255, 255, 255, .18);
+  background: linear-gradient(110deg, #136a80, #1985a1);
+  box-shadow: 0 6px 20px rgba(25, 133, 161, .28), inset 0 1px 0 rgba(255, 255, 255, .22);
+}
+:where(.portal-panel, .portal-modal) :where(button[type="submit"], .portal-list-item button:not([class])):hover:not(:disabled) {
+  background: linear-gradient(110deg, #167a94, #2399b8);
+  transform: translateY(-1px);
+}
+:where(button.portal-button-secondary, button.portal-button-danger, button.portal-modal-close):hover:not(:disabled) {
+  border-color: #687079;
+}
+:where(.portal-panel, .portal-modal) :where(button[type="submit"], .portal-list-item button:not([class])):disabled,
+:where(button.portal-button-secondary, button.portal-button-danger, button.portal-modal-close):disabled {
+  opacity: .55;
+  cursor: not-allowed;
+  transform: none;
+}
+:where(button.portal-button-secondary, button.portal-button-danger, button.portal-modal-close, .portal-panel button[type="submit"], .portal-modal button[type="submit"]):focus-visible {
+  outline: 2px solid rgba(91, 186, 210, .55);
+  outline-offset: 2px;
+}
