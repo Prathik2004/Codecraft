@@ -112,7 +112,7 @@ jobs:
           git merge --ff-only origin/main
 
           cd server
-          npm ci
+          npm ci --no-audit --no-fund
           npm run build
 
           pm2 restart codecraft-api --update-env \
