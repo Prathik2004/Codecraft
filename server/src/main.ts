@@ -17,6 +17,7 @@ async function bootstrap() {
   const config = validateEnvironment(process.env);
   const frontendUrl = String(config.FRONTEND_URL);
   const port = Number(config.PORT);
+  const trustProxy = Number(config.TRUST_PROXY);
 
   await mongoose.connect(String(config.MONGODB_URI));
   const database = mongoose.connection.db;
@@ -35,6 +36,7 @@ async function bootstrap() {
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', trustProxy);
   app.use(helmet());
   app.use(
     cors({

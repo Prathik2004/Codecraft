@@ -1,6 +1,19 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { getJson, postJson } from '../lib/api-client'
+import {
+  useAttemptQuizMutation,
+  useBookParentClassMutation,
+  useGetParentBookingSlotsQuery,
+  useGetParentClassesQuery,
+  useGetParentCoursesQuery,
+  useGetParentCurriculumQuery,
+  useGetParentDashboardQuery,
+  useGetParentHomeworkQuery,
+  useGetParentInvoicesQuery,
+  useGetParentMaterialsQuery,
+  useGetParentProgressQuery,
+  useGetParentQuizzesQuery,
+  useSubmitAssignmentMutation,
+} from '../store/api'
 import { CourseClassDetail } from './CourseClassDetail'
 import { ActionFeedback, EmptyState, Panel, QueryFeedback } from './PortalShared'
 import { SessionDialog } from './SessionDialog'
@@ -21,10 +34,6 @@ interface Props {
   section: string
   accessToken: string | null
   childId: string
-}
-
-function tokenValue(token: string | null): string | undefined {
-  return token ?? undefined
 }
 
 export function ParentPortalContent(props: Props) {
@@ -56,14 +65,7 @@ export function ParentPortalContent(props: Props) {
 }
 
 function ParentHome({ accessToken, childId }: Props) {
-  const query = useQuery({
-    queryKey: ['portal-data', 'parent', 'home', childId],
-    queryFn: () => getJson<unknown>(
-      `/parent/dashboard${childId ? `?childId=${encodeURIComponent(childId)}` : ''}`,
-      tokenValue(accessToken),
-    ),
-    enabled: !!accessToken,
-  })
+  const query = useGetParentDashboardQuery(childId, { skip: !accessToken })
   const data = asObject(query.data)
   const stats = asObject(data.stats)
   const nextClass = asObject(data.nextClass)
@@ -128,14 +130,10 @@ function ParentClasses(props: Props) {
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null)
   const [weekOffset, setWeekOffset] = useState(0)
   const week = getCalendarWeek(weekOffset)
-  const query = useQuery({
-    queryKey: ['portal-data', 'parent', 'classes', props.childId, week.from, week.to],
-    queryFn: () => getJson<unknown[]>(
-      `/parent/classes?childId=${encodeURIComponent(props.childId)}&from=${encodeURIComponent(week.from)}&to=${encodeURIComponent(week.to)}`,
-      tokenValue(props.accessToken),
-    ),
-    enabled: !!props.accessToken && !!props.childId,
-  })
+  const query = useGetParentClassesQuery(
+    { childId: props.childId, from: week.from, to: week.to },
+    { skip: !props.accessToken || !props.childId },
+  )
   const selectedSession = asArray(query.data).find(
     (session) => idOf(session) === selectedClassId,
   ) ?? null
@@ -154,7 +152,6 @@ function ParentClasses(props: Props) {
       {selectedSession && (
         <SessionDialog
           role="PARENT"
-          accessToken={props.accessToken}
           session={selectedSession}
           onClose={() => setSelectedClassId(null)}
         />
@@ -164,22 +161,16 @@ function ParentClasses(props: Props) {
 }
 
 function ParentCourses(props: Props) {
-  const courses = useQuery({
-    queryKey: ['portal-data', 'parent', 'courses', props.childId],
-    queryFn: () => getJson<unknown[]>(`/parent/courses?childId=${encodeURIComponent(props.childId)}`, tokenValue(props.accessToken)),
-    enabled: !!props.accessToken && !!props.childId,
+  const courses = useGetParentCoursesQuery(props.childId, {
+    skip: !props.accessToken || !props.childId,
   })
   const [selectedCourseId, setSelectedCourseId] = useState('')
   const [selectedLessonId, setSelectedLessonId] = useState('')
   const courseId = selectedCourseId
-  const curriculum = useQuery({
-    queryKey: ['portal-data', 'parent', 'curriculum', props.childId, courseId],
-    queryFn: () => getJson<unknown>(
-      `/parent/courses/${encodeURIComponent(courseId)}/curriculum?childId=${encodeURIComponent(props.childId)}`,
-      tokenValue(props.accessToken),
-    ),
-    enabled: !!props.accessToken && !!courseId,
-  })
+  const curriculum = useGetParentCurriculumQuery(
+    { childId: props.childId, courseId },
+    { skip: !props.accessToken || !courseId },
+  )
   const curriculumData = asObject(curriculum.data)
   const modules = asArray(curriculumData.modules)
   const classEntries = modules.flatMap((module) =>
@@ -268,24 +259,19 @@ function ParentCourses(props: Props) {
 
 function ParentBooking(props: Props) {
   const actions = usePortalActions()
-  const courses = useQuery({
-    queryKey: ['portal-data', 'parent', 'courses', props.childId],
-    queryFn: () => getJson<unknown[]>(`/parent/courses?childId=${encodeURIComponent(props.childId)}`, tokenValue(props.accessToken)),
-    enabled: !!props.accessToken && !!props.childId,
+  const courses = useGetParentCoursesQuery(props.childId, {
+    skip: !props.accessToken || !props.childId,
   })
+  const [bookClass] = useBookParentClassMutation()
   const [courseId, setCourseId] = useState('')
   const [selectedStartAt, setSelectedStartAt] = useState('')
   const course = asArray(courses.data).find(
     (item) => idOf(asObject(item).course) === courseId,
   )
-  const slots = useQuery({
-    queryKey: ['portal-data', 'parent', 'booking-slots', props.childId, courseId],
-    queryFn: () => getJson<unknown>(
-      `/parent/booking-slots?childId=${encodeURIComponent(props.childId)}&courseId=${encodeURIComponent(courseId)}`,
-      tokenValue(props.accessToken),
-    ),
-    enabled: !!props.accessToken && !!props.childId && !!courseId,
-  })
+  const slots = useGetParentBookingSlotsQuery(
+    { childId: props.childId, courseId },
+    { skip: !props.accessToken || !props.childId || !courseId },
+  )
   const slotData = asObject(slots.data)
   const availableSlots = asArray(slotData.slots)
   return (
@@ -312,11 +298,11 @@ function ParentBooking(props: Props) {
           event.preventDefault()
           if (!selectedStartAt) return
           const result = await actions.execute(
-            () => postJson('/parent/classes', {
+            () => bookClass({
               childId: props.childId,
               courseId,
               scheduledAt: selectedStartAt,
-            }, tokenValue(props.accessToken)),
+            }).unwrap(),
             'Class booked',
           )
           if (result) setSelectedStartAt('')
@@ -342,14 +328,11 @@ function ParentBooking(props: Props) {
 function ParentHomework(props: Props) {
   const actions = usePortalActions()
   const [status, setStatus] = useState('ALL')
-  const query = useQuery({
-    queryKey: ['portal-data', 'parent', 'homework', props.childId, status],
-    queryFn: () => getJson<unknown[]>(
-      `/parent/homework?childId=${encodeURIComponent(props.childId)}${status === 'ALL' ? '' : `&status=${status}`}`,
-      tokenValue(props.accessToken),
-    ),
-    enabled: !!props.accessToken && !!props.childId,
-  })
+  const query = useGetParentHomeworkQuery(
+    { childId: props.childId, status },
+    { skip: !props.accessToken || !props.childId },
+  )
+  const [submitAssignment] = useSubmitAssignmentMutation()
   return (
     <Panel title="Homework" description="Submit work for the selected learner and review teacher feedback.">
       <label className="portal-field">Status<select value={status} onChange={(event) => setStatus(event.target.value)}>
@@ -381,10 +364,13 @@ function ParentHomework(props: Props) {
                     const form = event.currentTarget
                     const values = new FormData(form)
                     const result = await actions.execute(
-                      () => postJson(`/parent/assignments/${encodeURIComponent(idOf(assignment))}/submissions`, {
-                        childId: props.childId,
-                        answer: values.get('answer'),
-                      }, tokenValue(props.accessToken)),
+                      () => submitAssignment({
+                        assignmentId: idOf(assignment),
+                        body: {
+                          childId: props.childId,
+                          answer: values.get('answer'),
+                        },
+                      }).unwrap(),
                       'Homework submitted',
                     )
                     if (result) form.reset()
@@ -405,11 +391,10 @@ function ParentHomework(props: Props) {
 
 function ParentQuizzes(props: Props) {
   const actions = usePortalActions()
-  const query = useQuery({
-    queryKey: ['portal-data', 'parent', 'quizzes', props.childId],
-    queryFn: () => getJson<unknown[]>(`/parent/quizzes?childId=${encodeURIComponent(props.childId)}`, tokenValue(props.accessToken)),
-    enabled: !!props.accessToken && !!props.childId,
+  const query = useGetParentQuizzesQuery(props.childId, {
+    skip: !props.accessToken || !props.childId,
   })
+  const [attemptQuiz] = useAttemptQuizMutation()
   return (
     <Panel title="Quizzes" description="Complete each quiz once and review your results.">
       <QueryFeedback loading={query.isLoading} error={query.error} />
@@ -436,10 +421,10 @@ function ParentQuizzes(props: Props) {
                       selectedChoice: Number(values.get(idOf(question))),
                     }))
                     await actions.execute(
-                      () => postJson(`/parent/quizzes/${encodeURIComponent(idOf(quiz))}/attempts`, {
-                        childId: props.childId,
-                        answers,
-                      }, tokenValue(props.accessToken)),
+                      () => attemptQuiz({
+                        quizId: idOf(quiz),
+                        body: { childId: props.childId, answers },
+                      }).unwrap(),
                       'Quiz submitted',
                     )
                   }}
@@ -468,10 +453,8 @@ function ParentQuizzes(props: Props) {
 }
 
 function ParentMaterials(props: Props) {
-  const query = useQuery({
-    queryKey: ['portal-data', 'parent', 'materials', props.childId],
-    queryFn: () => getJson<unknown[]>(`/parent/materials?childId=${encodeURIComponent(props.childId)}`, tokenValue(props.accessToken)),
-    enabled: !!props.accessToken && !!props.childId,
+  const query = useGetParentMaterialsQuery(props.childId, {
+    skip: !props.accessToken || !props.childId,
   })
   return (
     <Panel title="Materials" description="Open course resources shared by the teacher.">
@@ -493,10 +476,8 @@ function ParentMaterials(props: Props) {
 }
 
 function ParentProgress(props: Props) {
-  const query = useQuery({
-    queryKey: ['portal-data', 'parent', 'progress', props.childId],
-    queryFn: () => getJson<unknown>(`/parent/progress?childId=${encodeURIComponent(props.childId)}`, tokenValue(props.accessToken)),
-    enabled: !!props.accessToken && !!props.childId,
+  const query = useGetParentProgressQuery(props.childId, {
+    skip: !props.accessToken || !props.childId,
   })
   const data = asObject(query.data)
   const learner = asArray(data.children)[0]
@@ -538,10 +519,8 @@ function ParentProgress(props: Props) {
 }
 
 function ParentPayments(props: Props) {
-  const query = useQuery({
-    queryKey: ['portal-data', 'parent', 'invoices', props.childId],
-    queryFn: () => getJson<unknown[]>(`/parent/invoices?childId=${encodeURIComponent(props.childId)}`, tokenValue(props.accessToken)),
-    enabled: !!props.accessToken && !!props.childId,
+  const query = useGetParentInvoicesQuery(props.childId, {
+    skip: !props.accessToken || !props.childId,
   })
   return (
     <Panel title="Payments" description="Invoices and class charges for the selected learner. Online payment will be available in a later release.">

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link } from 'react-router-dom'
 import { z } from 'zod'
-import { postJson } from '../lib/api-client'
+import { useForgotPasswordMutation } from '../store/api'
 import { getErrorMessage } from '../lib/api-error'
 
 const forgotSchema = z.object({
@@ -22,10 +22,12 @@ export function ForgotPasswordPage() {
     formState: { errors, isSubmitting },
   } = useForm<ForgotValues>({ resolver: zodResolver(forgotSchema) })
 
+  const [forgotPassword] = useForgotPasswordMutation()
+
   const onSubmit = async (values: ForgotValues) => {
     setRequestError(null)
     try {
-      await postJson('/auth/forgot-password', { email: values.email })
+      await forgotPassword({ email: values.email }).unwrap()
       setSentTo(values.email)
     } catch (error) {
       setRequestError(getErrorMessage(error, 'Unable to send the reset link. Try again.'))

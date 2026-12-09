@@ -51,6 +51,13 @@ export function validateEnvironment(
     throw new Error('PORT must be an integer between 1 and 65535');
   }
   environment.PORT = port;
+  // How many reverse proxies (nginx, Cloudflare, a Vercel rewrite) sit in front of the API.
+  // Without it every visitor looks like the proxy's IP and shares one rate limit.
+  const trustProxy = Number(environment.TRUST_PROXY ?? 0);
+  if (!Number.isInteger(trustProxy) || trustProxy < 0 || trustProxy > 10) {
+    throw new Error('TRUST_PROXY must be an integer between 0 and 10');
+  }
+  environment.TRUST_PROXY = trustProxy;
   durationToMilliseconds(String(environment.ACCESS_TOKEN_EXPIRY));
   durationToMilliseconds(String(environment.REFRESH_TOKEN_EXPIRY));
   return environment;

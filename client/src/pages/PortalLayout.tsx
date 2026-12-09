@@ -14,24 +14,16 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
 import type { AuthUser } from '../auth/auth-context'
 import { useAuth } from '../auth/use-auth'
 import { getErrorMessage } from '../lib/api-error'
-import { getJson } from '../lib/api-client'
+import { useGetParentChildrenQuery, type ChildOption } from '../store/api'
 import { PortalContent } from './PortalContent'
 
 type PortalLink = {
   id: string
   label: string
   icon: LucideIcon
-}
-
-interface ChildOption {
-  _id?: string
-  id?: string
-  firstName: string
-  lastName: string
 }
 
 function childId(child: ChildOption): string {
@@ -77,10 +69,8 @@ export function PortalLayout({
   const links = teacher ? teacherLinks : parentLinks
   const activeLink = links.find((link) => link.id === activeId) ?? links[0]
   const homeId = teacher ? 'overview' : 'home'
-  const childrenQuery = useQuery({
-    queryKey: ['parent-children', user.id],
-    queryFn: () => getJson<ChildOption[]>('/parent/children', accessToken ?? undefined),
-    enabled: !teacher && !!accessToken,
+  const childrenQuery = useGetParentChildrenQuery(undefined, {
+    skip: teacher || !accessToken,
   })
 
   const selectedChildExists = childrenQuery.data?.some(

@@ -27,7 +27,7 @@ import { z } from 'zod'
 import { GlassCard, Reveal } from '../components/landing/Glass'
 import { HeroSceneLoader } from '../components/landing/HeroSceneLoader'
 import { ScrollBookStory } from '../components/landing/ScrollBookStory'
-import { postJson } from '../lib/api-client'
+import { useCreateEnquiryMutation } from '../store/api'
 import { getErrorMessage } from '../lib/api-error'
 import '../Landing.css'
 
@@ -116,11 +116,13 @@ export function PublicHomePage() {
     return () => context.revert()
   }, [reduced])
 
+  const [createEnquiry] = useCreateEnquiryMutation()
+
   const submitEnquiry = async (values: EnquiryValues) => {
     setEnquiryResult(null)
     setEnquiryError(null)
     try {
-      const result = await postJson<{ message: string }>('/enquiries', values)
+      const result = await createEnquiry(values).unwrap()
       setEnquiryResult(result.message)
       reset()
     } catch (error) {

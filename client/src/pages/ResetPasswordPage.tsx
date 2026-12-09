@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
-import { postJson } from '../lib/api-client'
+import { useResetPasswordMutation, useValidateResetTokenMutation } from '../store/api'
 import { getErrorMessage } from '../lib/api-error'
 
 const resetSchema = z
@@ -39,11 +39,15 @@ export function ResetPasswordPage() {
     formState: { errors, isSubmitting },
   } = useForm<ResetValues>({ resolver: zodResolver(resetSchema) })
 
+  const [validateToken] = useValidateResetTokenMutation()
+  const [resetPassword] = useResetPasswordMutation()
+
   // Opening the page only checks the link; the link is consumed when the password is saved.
   useEffect(() => {
     if (!token) return
     let cancelled = false
-    postJson<{ valid: boolean }>('/auth/reset-password/validate', { token })
+    validateToken({ token })
+      .unwrap()
       .then((result) => {
         if (!cancelled) setState(result.valid ? 'valid' : 'invalid')
       })
@@ -53,12 +57,12 @@ export function ResetPasswordPage() {
     return () => {
       cancelled = true
     }
-  }, [token])
+  }, [token, validateToken])
 
   const onSubmit = async (values: ResetValues) => {
     setRequestError(null)
     try {
-      await postJson('/auth/reset-password', { token, newPassword: values.newPassword })
+      await resetPassword({ token, newPassword: values.newPassword }).unwrap()
       setState('done')
     } catch (error) {
       const message = getErrorMessage(error, 'Unable to update your password. Try again.')

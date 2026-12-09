@@ -6,6 +6,15 @@ const base = {
   JWT_REFRESH_SECRET: 'b'.repeat(32),
 };
 
+describe('validateEnvironment TRUST_PROXY', () => {
+  it('defaults to no trusted proxies and accepts a hop count', () => {
+    const withPort = { ...base, FRONTEND_PORT: '5173' };
+    expect(validateEnvironment({ ...withPort }).TRUST_PROXY).toBe(0);
+    expect(validateEnvironment({ ...withPort, TRUST_PROXY: '2' }).TRUST_PROXY).toBe(2);
+    expect(() => validateEnvironment({ ...withPort, TRUST_PROXY: 'yes' })).toThrow('TRUST_PROXY');
+  });
+});
+
 describe('validateEnvironment frontend address', () => {
   it('derives the frontend URL from FRONTEND_PORT', () => {
     const env = validateEnvironment({ ...base, PORT: '3000', FRONTEND_PORT: '5173' });

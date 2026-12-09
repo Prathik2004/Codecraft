@@ -6,21 +6,31 @@ import {
   type ReactNode,
 } from 'react'
 import { useLocation } from 'react-router-dom'
-import { ApiError, getErrorMessage } from '../lib/api-error'
-import { postJson } from '../lib/api-client'
-import { AuthContext, type AuthUser } from './auth-context'
-
-interface SessionResponse {
-  accessToken: string
-  user: AuthUser
-}
+import { getErrorMessage, isApiErrorBody } from '../lib/api-error'
+import {
+  useChangePasswordMutation,
+  useLoginMutation,
+  useLogoutMutation,
+  useRefreshSessionMutation,
+  useRegisterTeacherMutation,
+} from '../store/api'
+import { clearSession, setSession, type SessionResponse } from '../store/auth-slice'
+import { useAppDispatch, useAppSelector } from '../store/store'
+import { AuthContext } from './auth-context'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
-  const [user, setUser] = useState<AuthUser | null>(null)
-  const [accessToken, setAccessToken] = useState<string | null>(null)
+  const dispatch = useAppDispatch()
+  const user = useAppSelector((state) => state.auth.user)
+  const accessToken = useAppSelector((state) => state.auth.accessToken)
   const [sessionPath, setSessionPath] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [loginRequest] = useLoginMutation()
+  const [registerRequest] = useRegisterTeacherMutation()
+  const [refreshRequest] = useRefreshSessionMutation()
+  const [changePasswordRequest] = useChangePasswordMutation()
+  const [logoutRequest] = useLogoutMutation()
+
   const needsSession =
     pathname === '/login' ||
     pathname === '/change-password' ||
@@ -29,23 +39,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     pathname.startsWith('/parent')
   const loading = needsSession && !user && sessionPath !== pathname
 
-  const applySession = useCallback((session: SessionResponse) => {
-    setUser(session.user)
-    setAccessToken(session.accessToken)
-    setError(null)
-  }, [])
+  const applySession = useCallback(
+    (session: SessionResponse) => {
+      dispatch(setSession(session))
+      setError(null)
+    },
+    [dispatch],
+  )
 
+  // Returning visitors: the refresh cookie (kept for days, even after the browser is closed)
+  // restores the session before any protected page renders.
   useEffect(() => {
     if (user || !needsSession) return
 
     let active = true
-    postJson<SessionResponse>('/auth/refresh')
+    refreshRequest()
+      .unwrap()
       .then((session) => {
         if (active) applySession(session)
       })
       .catch((cause: unknown) => {
         if (!active) return
-        if (cause instanceof ApiError && cause.statusCode === 401) return
+        if (isApiErrorBody(cause) && cause.status === 401) return
         setError(
           getErrorMessage(
             cause,
@@ -59,58 +74,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false
     }
-  }, [applySession, needsSession, pathname, user])
+  }, [applySession, needsSession, pathname, refreshRequest, user])
 
   const login = useCallback(
     async (email: string, password: string) => {
-      const session = await postJson<SessionResponse>('/auth/login', {
-        email,
-        password,
-      })
+      const session = await loginRequest({ email, password }).unwrap()
       applySession(session)
       return session.user
     },
-    [applySession],
+    [applySession, loginRequest],
   )
 
   const registerTeacher = useCallback(
-    async (
-      name: string,
-      email: string,
-      password: string,
-    ) => {
-      const session = await postJson<SessionResponse>('/auth/teacher/register', {
-        name,
-        email,
-        password,
-      })
+    async (name: string, email: string, password: string) => {
+      const session = await registerRequest({ name, email, password }).unwrap()
       applySession(session)
       return session.user
     },
-    [applySession],
+    [applySession, registerRequest],
   )
 
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
-      const session = await postJson<SessionResponse>(
-        '/auth/change-password',
-        { currentPassword, newPassword },
-        accessToken ?? undefined,
-      )
+      const session = await changePasswordRequest({
+        currentPassword,
+        newPassword,
+      }).unwrap()
       applySession(session)
       return session.user
     },
-    [accessToken, applySession],
+    [applySession, changePasswordRequest],
   )
 
   const logout = useCallback(async () => {
     try {
-      await postJson<{ success: boolean }>('/auth/logout')
+      await logoutRequest().unwrap()
     } finally {
-      setUser(null)
-      setAccessToken(null)
+      dispatch(clearSession())
     }
-  }, [])
+  }, [dispatch, logoutRequest])
 
   const value = useMemo(
     () => ({

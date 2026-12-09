@@ -1,8 +1,35 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { LearningSceneLoader } from '../components/LearningSceneLoader'
 import type { AuthUser } from '../auth/auth-context'
-import { deleteJson, getJson, patchJson, postFile, postJson } from '../lib/api-client'
+import {
+  useAddAvailabilityMutation,
+  useAddLessonResourceMutation,
+  useCreateAssignmentMutation,
+  useCreateCourseMutation,
+  useCreateLessonMutation,
+  useCreateModuleMutation,
+  useCreateQuizMutation,
+  useCreateStudentMutation,
+  useEnrollChildMutation,
+  useEvaluateSubmissionMutation,
+  useGetReviewWorkQuery,
+  useGetTeacherAssignmentsQuery,
+  useGetTeacherAvailabilityQuery,
+  useGetTeacherClassesQuery,
+  useGetTeacherCoursesQuery,
+  useGetTeacherCurriculumQuery,
+  useGetTeacherDashboardQuery,
+  useGetTeacherPaymentsQuery,
+  useGetTeacherProfileQuery,
+  useGetTeacherQuizzesQuery,
+  useGetTeacherStudentsQuery,
+  useRemoveAvailabilityMutation,
+  useResendInvitationMutation,
+  useUpdateLessonMutation,
+  useUpdatePaymentMutation,
+  useUpdateTeacherProfileMutation,
+  useUploadLessonAssetMutation,
+} from '../store/api'
 import { ActionFeedback, EmptyState, Panel, PortalDialog, QueryFeedback } from './PortalShared'
 import { SessionDialog } from './SessionDialog'
 import { WeeklyClassGrid } from './WeeklyClassGrid'
@@ -34,10 +61,6 @@ interface TemporaryCredential {
   emailSent: boolean
 }
 
-function tokenValue(token: string | null): string | undefined {
-  return token ?? undefined
-}
-
 function dateTimeToUtc(value: FormDataEntryValue | null): string | undefined {
   if (typeof value !== 'string' || value.length === 0) return undefined
   const date = new Date(value)
@@ -67,11 +90,7 @@ export function TeacherPortalContent(props: Props) {
 
 function TeacherOverview({ accessToken }: { accessToken: string | null }) {
   const currency = useTeacherCurrency(accessToken)
-  const query = useQuery({
-    queryKey: ['portal-data', 'teacher', 'overview'],
-    queryFn: () => getJson<unknown>('/teacher/dashboard', tokenValue(accessToken)),
-    enabled: !!accessToken,
-  })
+  const query = useGetTeacherDashboardQuery(undefined, { skip: !accessToken })
   const data = asObject(query.data)
   const stats = asObject(data.stats)
   const upcoming = asArray(data.upcoming)
@@ -140,16 +159,11 @@ function TeacherOverview({ accessToken }: { accessToken: string | null }) {
 function TeacherStudents({ accessToken }: { accessToken: string | null }) {
   const currency = useTeacherCurrency(accessToken)
   const actions = usePortalActions()
-  const students = useQuery({
-    queryKey: ['portal-data', 'teacher', 'students'],
-    queryFn: () => getJson<unknown[]>('/teacher/students', tokenValue(accessToken)),
-    enabled: !!accessToken,
-  })
-  const courses = useQuery({
-    queryKey: ['portal-data', 'teacher', 'courses-for-students'],
-    queryFn: () => getJson<unknown[]>('/teacher/courses', tokenValue(accessToken)),
-    enabled: !!accessToken,
-  })
+  const students = useGetTeacherStudentsQuery(undefined, { skip: !accessToken })
+  const courses = useGetTeacherCoursesQuery(undefined, { skip: !accessToken })
+  const [createStudentRequest] = useCreateStudentMutation()
+  const [resendInvitation] = useResendInvitationMutation()
+  const [enrollChild] = useEnrollChildMutation()
   const [temporaryCredential, setTemporaryCredential] = useState<TemporaryCredential | null>(null)
   const [copyNotice, setCopyNotice] = useState<string | null>(null)
   const [emailNotice, setEmailNotice] = useState<{
@@ -168,13 +182,13 @@ function TeacherStudents({ accessToken }: { accessToken: string | null }) {
     const form = event.currentTarget
     const values = new FormData(form)
     const result = await actions.execute(
-      () => postJson<unknown>('/teacher/students', {
+      () => createStudentRequest({
         parentEmail: values.get('parentEmail'),
         parentName: values.get('parentName'),
         childFirstName: values.get('childFirstName'),
         childLastName: values.get('childLastName'),
         phone: values.get('phone') || undefined,
-      }, tokenValue(accessToken)),
+      }).unwrap(),
       'Learner added',
     )
     if (result) {
@@ -208,11 +222,7 @@ function TeacherStudents({ accessToken }: { accessToken: string | null }) {
   const resendParentInvitation = async (childId: string) => {
     setEmailNotice(null)
     const result = await actions.execute(
-      () => postJson<unknown>(
-        `/teacher/students/${encodeURIComponent(childId)}/resend-invitation`,
-        {},
-        tokenValue(accessToken),
-      ),
+      () => resendInvitation(childId).unwrap(),
       'One-time password reissued',
     )
     if (!result) return
@@ -309,9 +319,9 @@ function TeacherStudents({ accessToken }: { accessToken: string | null }) {
                     const time = String(values.get('startTime') ?? '09:00').split(':')
                     const startMinute = Number(time[0]) * 60 + Number(time[1])
                     const result = await actions.execute(
-                      () => postJson<unknown>(
-                        `/teacher/children/${encodeURIComponent(childId)}/enrollments`,
-                        {
+                      () => enrollChild({
+                        childId,
+                        body: {
                           courseId: values.get('courseId'),
                           feePerClassCents: Math.round(Number(values.get('fee')) * 100),
                           dueAt: dateTimeToUtc(values.get('dueAt')),
@@ -320,8 +330,7 @@ function TeacherStudents({ accessToken }: { accessToken: string | null }) {
                           startMinute,
                           meetingUrl: values.get('meetingUrl') || undefined,
                         },
-                        tokenValue(accessToken),
-                      ),
+                      }).unwrap(),
                       'Enrollment created and classes scheduled',
                     )
                     if (result) form.reset()
@@ -395,29 +404,22 @@ function TeacherStudents({ accessToken }: { accessToken: string | null }) {
 
 export function TeacherCourses({ accessToken }: { accessToken: string | null }) {
   const actions = usePortalActions()
-  const courses = useQuery({
-    queryKey: ['portal-data', 'teacher', 'courses'],
-    queryFn: () => getJson<unknown[]>('/teacher/courses', tokenValue(accessToken)),
-    enabled: !!accessToken,
-  })
+  const courses = useGetTeacherCoursesQuery(undefined, { skip: !accessToken })
+  const [createCourseRequest] = useCreateCourseMutation()
   const [selectedCourseId, setSelectedCourseId] = useState('')
   const courseId = selectedCourseId
-  const curriculum = useQuery({
-    queryKey: ['portal-data', 'teacher', 'curriculum', courseId],
-    queryFn: () => getJson<unknown>(`/teacher/courses/${encodeURIComponent(courseId)}/curriculum`, tokenValue(accessToken)),
-    enabled: !!accessToken && !!courseId,
-  })
+  const curriculum = useGetTeacherCurriculumQuery(courseId, { skip: !accessToken || !courseId })
 
   const createCourse = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = event.currentTarget
     const values = new FormData(form)
     const result = await actions.execute(
-      () => postJson<unknown>('/teacher/courses', {
+      () => createCourseRequest({
         title: values.get('title'),
         description: values.get('description'),
         classCount: Number(values.get('classCount')),
-      }, tokenValue(accessToken)),
+      }).unwrap(),
       'Course created',
     )
     if (result) {
@@ -482,7 +484,7 @@ function CourseCurriculum({
 }: {
   accessToken: string | null
   courseId: string
-  curriculum: ReturnType<typeof useQuery<unknown>>
+  curriculum: { data?: unknown; isLoading: boolean; error?: unknown }
   actions: ReturnType<typeof usePortalActions>
 }) {
   const [lessonEditor, setLessonEditor] = useState<{ module: ApiObject; lesson?: ApiObject; classNumber: number } | null>(null)
@@ -490,16 +492,15 @@ function CourseCurriculum({
   const data = asObject(curriculum.data)
   const course = asObject(data.course)
   const modules = asArray(data.modules)
-  const assignments = useQuery({
-    queryKey: ['portal-data', 'teacher', 'assignments', courseId],
-    queryFn: () => getJson<unknown[]>('/teacher/assignments', tokenValue(accessToken)),
-    enabled: !!accessToken,
-  })
-  const quizzes = useQuery({
-    queryKey: ['portal-data', 'teacher', 'quizzes', courseId],
-    queryFn: () => getJson<unknown[]>('/teacher/quizzes', tokenValue(accessToken)),
-    enabled: !!accessToken,
-  })
+  const assignments = useGetTeacherAssignmentsQuery(undefined, { skip: !accessToken })
+  const quizzes = useGetTeacherQuizzesQuery(undefined, { skip: !accessToken })
+  const [createModule] = useCreateModuleMutation()
+  const [createLesson] = useCreateLessonMutation()
+  const [updateLesson] = useUpdateLessonMutation()
+  const [uploadLessonAsset] = useUploadLessonAssetMutation()
+  const [addLessonResource] = useAddLessonResourceMutation()
+  const [createAssignment] = useCreateAssignmentMutation()
+  const [createQuiz] = useCreateQuizMutation()
   useEffect(() => {
     if (
       curriculum.isLoading
@@ -508,14 +509,12 @@ function CourseCurriculum({
       || creatingDefaultContainer
     ) return
     setCreatingDefaultContainer(true)
-    void postJson(
-      `/teacher/courses/${encodeURIComponent(courseId)}/modules`,
-      { title: 'Course classes', position: 0 },
-      tokenValue(accessToken),
-    )
-      .then(() => curriculum.refetch())
+    // Saving the module refreshes the curriculum on its own.
+    void createModule({ courseId, body: { title: 'Course classes', position: 0 } })
+      .unwrap()
+      .catch(() => undefined)
       .finally(() => setCreatingDefaultContainer(false))
-  }, [accessToken, courseId, curriculum, creatingDefaultContainer, modules.length])
+  }, [courseId, createModule, curriculum, creatingDefaultContainer, modules.length])
   const classEntries = modules.flatMap((module) =>
     asArray(module.lessons).map((lesson) => ({ module, lesson })),
   )
@@ -553,12 +552,8 @@ function CourseCurriculum({
     const lessonId = lessonEditor.lesson ? idOf(lessonEditor.lesson) : null
     const savedLesson = await actions.execute(
       () => lessonId
-        ? patchJson<ApiObject>(`/teacher/lessons/${encodeURIComponent(lessonId)}`, body, tokenValue(accessToken))
-        : postJson<ApiObject>(
-            `/teacher/modules/${encodeURIComponent(idOf(lessonEditor.module))}/lessons`,
-            body,
-            tokenValue(accessToken),
-          ),
+        ? updateLesson({ lessonId, body }).unwrap()
+        : createLesson({ moduleId: idOf(lessonEditor.module), body }).unwrap(),
       lessonId ? 'Class details saved' : 'Class created',
     )
     if (!savedLesson) return
@@ -578,12 +573,7 @@ function CourseCurriculum({
     )
     for (const upload of uploads) {
       const result = await actions.execute(
-        () => postFile(
-          `/teacher/lessons/${encodeURIComponent(savedLessonId)}/assets`,
-          upload.file,
-          { kind: upload.kind },
-          tokenValue(accessToken),
-        ),
+        () => uploadLessonAsset({ lessonId: savedLessonId, file: upload.file, kind: upload.kind }).unwrap(),
         upload.kind === 'slides' ? 'Slides uploaded' : 'Expected image uploaded',
       )
       if (!result) return
@@ -631,11 +621,14 @@ function CourseCurriculum({
                         const form = event.currentTarget
                         const values = new FormData(form)
                         const result = await actions.execute(
-                          () => postJson(`/teacher/lessons/${encodeURIComponent(idOf(lesson))}/resources`, {
-                            title: values.get('resourceTitle'),
-                            type: values.get('resourceType'),
-                            url: values.get('resourceUrl'),
-                          }, tokenValue(accessToken)),
+                          () => addLessonResource({
+                            lessonId: idOf(lesson),
+                            body: {
+                              title: values.get('resourceTitle'),
+                              type: values.get('resourceType'),
+                              url: values.get('resourceUrl'),
+                            },
+                          }).unwrap(),
                           'Resource added',
                         )
                         if (result) form.reset()
@@ -753,14 +746,14 @@ function CourseCurriculum({
                     const form = event.currentTarget
                     const values = new FormData(form)
                     const result = await actions.execute(
-                      () => postJson('/teacher/assignments', {
+                      () => createAssignment({
                         courseId,
                         lessonId: idOf(lessonEditor.lesson),
                         title: values.get('title'),
                         instructions: values.get('instructions'),
                         maxScore: Number(values.get('maxScore')),
                         dueAt: values.get('dueAt') || undefined,
-                      }, tokenValue(accessToken)),
+                      }).unwrap(),
                       'Assignment created',
                     )
                     if (result) form.reset()
@@ -798,7 +791,7 @@ function CourseCurriculum({
                       .map((key) => String(values.get(key) ?? '').trim())
                       .filter(Boolean)
                     const result = await actions.execute(
-                      () => postJson('/teacher/quizzes', {
+                      () => createQuiz({
                         courseId,
                         lessonId: idOf(lessonEditor.lesson),
                         title: values.get('title'),
@@ -807,7 +800,7 @@ function CourseCurriculum({
                           choices,
                           correctChoice: Number(values.get('correctChoice')),
                         }],
-                      }, tokenValue(accessToken)),
+                      }).unwrap(),
                       'Quiz created',
                     )
                     if (result) form.reset()
@@ -848,11 +841,7 @@ function TeacherTimetable({ accessToken }: { accessToken: string | null }) {
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null)
   const [weekOffset, setWeekOffset] = useState(0)
   const week = getCalendarWeek(weekOffset)
-  const classes = useQuery({
-    queryKey: ['portal-data', 'teacher', 'classes', week.from, week.to],
-    queryFn: () => getJson<unknown[]>(`/teacher/classes?from=${encodeURIComponent(week.from)}&to=${encodeURIComponent(week.to)}`, tokenValue(accessToken)),
-    enabled: !!accessToken,
-  })
+  const classes = useGetTeacherClassesQuery({ from: week.from, to: week.to }, { skip: !accessToken })
   const selectedSession = asArray(classes.data).find(
     (session) => idOf(session) === selectedClassId,
   ) ?? null
@@ -871,7 +860,6 @@ function TeacherTimetable({ accessToken }: { accessToken: string | null }) {
       {selectedSession && (
         <SessionDialog
           role="TEACHER"
-          accessToken={accessToken}
           session={selectedSession}
           onClose={() => setSelectedClassId(null)}
         />
@@ -882,16 +870,11 @@ function TeacherTimetable({ accessToken }: { accessToken: string | null }) {
 
 export function TeacherAvailability({ accessToken, hideProfile = false }: { accessToken: string | null; hideProfile?: boolean }) {
   const actions = usePortalActions()
-  const profile = useQuery({
-    queryKey: ['portal-data', 'teacher', 'profile'],
-    queryFn: () => getJson<unknown>('/teacher/profile', tokenValue(accessToken)),
-    enabled: !!accessToken,
-  })
-  const availability = useQuery({
-    queryKey: ['portal-data', 'teacher', 'availability'],
-    queryFn: () => getJson<unknown[]>('/teacher/availability', tokenValue(accessToken)),
-    enabled: !!accessToken,
-  })
+  const profile = useGetTeacherProfileQuery(undefined, { skip: !accessToken })
+  const availability = useGetTeacherAvailabilityQuery(undefined, { skip: !accessToken })
+  const [updateProfile] = useUpdateTeacherProfileMutation()
+  const [addAvailability] = useAddAvailabilityMutation()
+  const [removeAvailability] = useRemoveAvailabilityMutation()
   const [meetingUrl, setMeetingUrl] = useState('')
   const [timeZone, setTimeZone] = useState('')
   const [currency, setCurrency] = useState('')
@@ -932,11 +915,11 @@ export function TeacherAvailability({ accessToken, hideProfile = false }: { acce
             onSubmit={async (event) => {
               event.preventDefault()
               const result = await actions.execute(
-                () => patchJson('/teacher/profile', {
+                () => updateProfile({
                   meetingUrl: activeMeetingUrl,
                   timeZone: activeTimeZone,
                   currency: activeCurrency,
-                }, tokenValue(accessToken)),
+                }).unwrap(),
                 'Profile settings saved',
               )
               if (result) {
@@ -983,14 +966,14 @@ export function TeacherAvailability({ accessToken, hideProfile = false }: { acce
               return
             }
             const result = await actions.execute(
-              () => postJson('/teacher/availability', {
+              () => addAvailability({
                 dayOfWeeks: availabilityMode === 'date' ? [] : selectedDays,
                 startMinute: toMinute(startTime),
                 endMinute: toMinute(endTime),
                 timeZone: activeTimeZone,
                 startDate: availabilityMode === 'weekly' ? undefined : startDate,
                 endDate: availabilityMode === 'range' ? endDate : availabilityMode === 'date' ? startDate : undefined,
-              }, tokenValue(accessToken)),
+              }).unwrap(),
               'Availability added',
             )
             if (result) {
@@ -1095,7 +1078,7 @@ export function TeacherAvailability({ accessToken, hideProfile = false }: { acce
               <article className="portal-list-item" key={idOf(slot)}>
                 <div><strong>{day}{dateLabel} · {time(startMinute)}–{time(endMinute)}</strong><span>{valueText(slot.timeZone)}</span></div>
                 <button type="button" className="portal-button-secondary" disabled={actions.busy} onClick={() => void actions.execute(
-                  () => deleteJson(`/teacher/availability/${encodeURIComponent(idOf(slot))}`, tokenValue(accessToken)),
+                  () => removeAvailability(idOf(slot)).unwrap(),
                   'Availability removed',
                 )}>Remove</button>
               </article>
@@ -1110,11 +1093,8 @@ export function TeacherAvailability({ accessToken, hideProfile = false }: { acce
 function TeacherPayments({ accessToken }: { accessToken: string | null }) {
   const currency = useTeacherCurrency(accessToken)
   const actions = usePortalActions()
-  const query = useQuery({
-    queryKey: ['portal-data', 'teacher', 'payments'],
-    queryFn: () => getJson<unknown>('/teacher/payments', tokenValue(accessToken)),
-    enabled: !!accessToken,
-  })
+  const query = useGetTeacherPaymentsQuery(undefined, { skip: !accessToken })
+  const [updatePayment] = useUpdatePaymentMutation()
   const data = asObject(query.data)
   const totals = asObject(data.totals)
   const history = asArray(data.history)
@@ -1150,7 +1130,7 @@ function TeacherPayments({ accessToken }: { accessToken: string | null }) {
                         <strong>{displayMoney(payment.amountCents, currency)}</strong>
                         {payment.status === 'TO_RECEIVE' && (
                           <button type="button" disabled={actions.busy} onClick={() => void actions.execute(
-                            () => patchJson(`/teacher/payments/${encodeURIComponent(idOf(payment))}`, { status: 'RECEIVED' }, tokenValue(accessToken)),
+                            () => updatePayment({ paymentId: idOf(payment), body: { status: 'RECEIVED' } }).unwrap(),
                             'Payment marked received',
                           )}>Mark received</button>
                         )}
@@ -1170,11 +1150,8 @@ function TeacherPayments({ accessToken }: { accessToken: string | null }) {
 
 function TeacherReview({ accessToken }: { accessToken: string | null }) {
   const actions = usePortalActions()
-  const query = useQuery({
-    queryKey: ['portal-data', 'teacher', 'review'],
-    queryFn: () => getJson<unknown[]>('/teacher/review-work', tokenValue(accessToken)),
-    enabled: !!accessToken,
-  })
+  const query = useGetReviewWorkQuery(undefined, { skip: !accessToken })
+  const [evaluateSubmission] = useEvaluateSubmissionMutation()
   return (
     <Panel title="Review work" description="Score submitted assignments and send feedback to the parent.">
       <QueryFeedback loading={query.isLoading} error={query.error} />
@@ -1194,10 +1171,13 @@ function TeacherReview({ accessToken }: { accessToken: string | null }) {
                   const form = event.currentTarget
                   const values = new FormData(form)
                   const result = await actions.execute(
-                    () => patchJson(`/teacher/submissions/${encodeURIComponent(idOf(item))}`, {
-                      score: Number(values.get('score')),
-                      feedback: values.get('feedback'),
-                    }, tokenValue(accessToken)),
+                    () => evaluateSubmission({
+                      submissionId: idOf(item),
+                      body: {
+                        score: Number(values.get('score')),
+                        feedback: values.get('feedback'),
+                      },
+                    }).unwrap(),
                     'Submission evaluated',
                   )
                   if (result) form.reset()

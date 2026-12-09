@@ -1,9 +1,13 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, GraduationCap, LogOut } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/use-auth'
-import { getJson, patchJson, postJson } from '../lib/api-client'
+import {
+  useCompleteOnboardingMutation,
+  useGetTeacherAvailabilityQuery,
+  useGetTeacherCoursesQuery,
+  useUpdateTeacherProfileMutation,
+} from '../store/api'
 import { CURRENCIES, browserTimeZone, guessCurrency, timeZoneOptions } from '../lib/currency'
 import type { TeacherProfile } from '../lib/teacher-profile'
 import { ActionFeedback } from './PortalShared'
@@ -20,27 +24,18 @@ export function OnboardingPage({ profile, accessToken }: { profile: TeacherProfi
   const [step, setStep] = useState(0)
   const { logout } = useAuth()
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
   const actions = usePortalActions()
+  const [completeOnboarding] = useCompleteOnboardingMutation()
 
-  const slots = useQuery({
-    queryKey: ['portal-data', 'teacher', 'availability'],
-    queryFn: () => getJson<unknown[]>('/teacher/availability', accessToken),
-  })
-  const courses = useQuery({
-    queryKey: ['portal-data', 'teacher', 'courses'],
-    queryFn: () => getJson<unknown[]>('/teacher/courses', accessToken),
-  })
+  const slots = useGetTeacherAvailabilityQuery()
+  const courses = useGetTeacherCoursesQuery()
 
   const finish = async () => {
     const result = await actions.execute(
-      () => postJson('/teacher/onboarding/complete', {}, accessToken),
+      () => completeOnboarding().unwrap(),
       'Your workspace is ready',
     )
-    if (result) {
-      await queryClient.invalidateQueries({ queryKey: ['portal-data', 'teacher', 'profile'] })
-      navigate('/teacher', { replace: true })
-    }
+    if (result) navigate('/teacher', { replace: true })
   }
 
   const signOut = async () => {
@@ -75,7 +70,7 @@ export function OnboardingPage({ profile, accessToken }: { profile: TeacherProfi
             ))}
           </ol>
 
-          {step === 0 && <RegionStep profile={profile} accessToken={accessToken} onDone={() => setStep(1)} />}
+          {step === 0 && <RegionStep profile={profile} onDone={() => setStep(1)} />}
 
           {step === 1 && (
             <div className="portal-stack">
@@ -107,8 +102,8 @@ export function OnboardingPage({ profile, accessToken }: { profile: TeacherProfi
   )
 }
 
-function RegionStep({ profile, accessToken, onDone }: { profile: TeacherProfile; accessToken: string; onDone: () => void }) {
-  const queryClient = useQueryClient()
+function RegionStep({ profile, onDone }: { profile: TeacherProfile; onDone: () => void }) {
+  const [updateProfile] = useUpdateTeacherProfileMutation()
   const actions = usePortalActions()
   const initialZone = profile.timeZone && profile.timeZone !== 'UTC' ? profile.timeZone : browserTimeZone()
   const [timeZone, setTimeZone] = useState(initialZone)
@@ -119,13 +114,10 @@ function RegionStep({ profile, accessToken, onDone }: { profile: TeacherProfile;
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const result = await actions.execute(
-      () => patchJson('/teacher/profile', { meetingUrl, timeZone, currency }, accessToken),
+      () => updateProfile({ meetingUrl, timeZone, currency }).unwrap(),
       'Saved',
     )
-    if (result) {
-      await queryClient.invalidateQueries({ queryKey: ['portal-data', 'teacher'] })
-      onDone()
-    }
+    if (result) onDone()
   }
 
   return (

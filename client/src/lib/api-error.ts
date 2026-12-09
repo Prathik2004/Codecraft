@@ -53,8 +53,34 @@ export function createApiError(statusCode: number, payload: unknown): ApiError {
   )
 }
 
+/** The plain, serializable error shape RTK Query stores and hands back to components. */
+export interface ApiErrorBody {
+  status: number
+  message: string
+  code?: string
+  field?: string
+}
+
+export function isApiErrorBody(value: unknown): value is ApiErrorBody {
+  return (
+    isRecord(value) &&
+    typeof value.status === 'number' &&
+    typeof value.message === 'string'
+  )
+}
+
+export function toApiErrorBody(error: ApiError): ApiErrorBody {
+  return {
+    status: error.statusCode,
+    message: error.message,
+    ...(error.code ? { code: error.code } : {}),
+    ...(error.field ? { field: error.field } : {}),
+  }
+}
+
 export function getErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError) return error.message
+  if (isApiErrorBody(error)) return error.message
   if (error instanceof TypeError) {
     return "We couldn't connect to the server. Check your connection and try again."
   }

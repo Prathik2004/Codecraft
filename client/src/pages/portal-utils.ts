@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
 import { getErrorMessage } from '../lib/api-error'
 
 export type ApiObject = Record<string, unknown>
@@ -73,7 +72,6 @@ export function displayMoney(value: unknown, currency = 'USD'): string {
 }
 
 export function usePortalActions() {
-  const queryClient = useQueryClient()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -87,8 +85,6 @@ export function usePortalActions() {
     setNotice(null)
     try {
       const result = await action()
-      await queryClient.invalidateQueries({ queryKey: ['portal-data'] })
-      await queryClient.invalidateQueries({ queryKey: ['parent-children'] })
       if (successMessage) setNotice(successMessage)
       return result
     } catch (cause) {

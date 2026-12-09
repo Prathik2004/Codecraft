@@ -1,22 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
-import { getJson } from './api-client'
+import { useGetTeacherProfileQuery, type TeacherProfile } from '../store/api'
 
-export interface TeacherProfile {
-  name: string
-  email: string
-  meetingUrl?: string
-  timeZone: string
-  currency: string
-  onboardingCompleted: boolean
-}
+export type { TeacherProfile }
 
-/** The signed-in teacher's profile. Shares its cache key with the portal's profile panels. */
+/** The signed-in teacher's profile. Shares its cache entry with the portal's profile panels. */
 export function useTeacherProfile(accessToken: string | null) {
-  return useQuery({
-    queryKey: ['portal-data', 'teacher', 'profile'],
-    queryFn: () => getJson<TeacherProfile>('/teacher/profile', accessToken ?? undefined),
-    enabled: !!accessToken,
-  })
+  return useGetTeacherProfileQuery(undefined, { skip: !accessToken })
 }
 
 /** The currency every amount shown to this teacher uses. */

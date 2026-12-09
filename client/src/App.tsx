@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Provider } from 'react-redux'
 import { lazy, Suspense, type ReactNode } from 'react'
 import { PageSkeleton } from './components/Skeleton'
 import { useTeacherProfile } from './lib/teacher-profile'
@@ -6,6 +6,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './auth/auth-provider'
 import { useAuth } from './auth/use-auth'
 import { PublicHomePage } from './pages/PublicHomePage'
+import { store } from './store/store'
 
 // Everything behind the marketing page loads on demand, so visitors to the home page
 // do not download the sign-in flow or the teacher/parent portals.
@@ -15,15 +16,6 @@ const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage').then(
 const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })))
 const OnboardingPage = lazy(() => import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })))
 const PortalLayout = lazy(() => import('./pages/PortalLayout').then((m) => ({ default: m.PortalLayout })))
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      refetchOnWindowFocus: false,
-    },
-  },
-})
 
 function LoginRoute() {
   const { user, loading } = useAuth()
@@ -112,13 +104,13 @@ function AppRoutes() {
 
 function App() {
   return (
-    <QueryClientProvider client={queryClient}>
+    <Provider store={store}>
       <BrowserRouter>
         <AuthProvider>
           <AppRoutes />
         </AuthProvider>
       </BrowserRouter>
-    </QueryClientProvider>
+    </Provider>
   )
 }
 

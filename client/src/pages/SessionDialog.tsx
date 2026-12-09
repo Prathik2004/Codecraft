@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { deleteJson, patchJson } from '../lib/api-client'
+import { useCancelParentClassMutation, useUpdateClassMutation } from '../store/api'
 import {
   ActionFeedback,
   PortalDialog,
@@ -14,7 +14,6 @@ import {
 
 interface Props {
   role: 'TEACHER' | 'PARENT'
-  accessToken: string | null
   session: Record<string, unknown> | null
   onClose: () => void
 }
@@ -23,10 +22,12 @@ function toUtc(value: string): string {
   return new Date(value).toISOString()
 }
 
-export function SessionDialog({ role, accessToken, session, onClose }: Props) {
+export function SessionDialog({ role, session, onClose }: Props) {
   const actions = usePortalActions()
   const [newTime, setNewTime] = useState('')
   const [newLink, setNewLink] = useState('')
+  const [updateClassRequest] = useUpdateClassMutation()
+  const [cancelParentClassRequest] = useCancelParentClassMutation()
   if (!session) return null
 
   const teacherView = role === 'TEACHER'
@@ -47,7 +48,7 @@ export function SessionDialog({ role, accessToken, session, onClose }: Props) {
 
   const updateClass = async (body: Record<string, unknown>, message: string) => {
     const result = await actions.execute(
-      () => patchJson(`/teacher/classes/${encodeURIComponent(classId)}`, body, accessToken ?? undefined),
+      () => updateClassRequest({ classId, body }).unwrap(),
       message,
     )
     if (result) onClose()
@@ -56,8 +57,8 @@ export function SessionDialog({ role, accessToken, session, onClose }: Props) {
   const cancelClass = async () => {
     const result = await actions.execute(
       () => teacherView
-        ? patchJson(`/teacher/classes/${encodeURIComponent(classId)}`, { status: 'CANCELLED' }, accessToken ?? undefined)
-        : deleteJson(`/parent/classes/${encodeURIComponent(classId)}`, accessToken ?? undefined),
+        ? updateClassRequest({ classId, body: { status: 'CANCELLED' } }).unwrap()
+        : cancelParentClassRequest(classId).unwrap(),
       'Class cancelled',
     )
     if (result) onClose()
