@@ -4,7 +4,6 @@ import type { AuthUser } from '../auth/auth-context'
 import {
   useAddAvailabilityMutation,
   useAddLessonResourceMutation,
-  useCreateAssignmentMutation,
   useCreateCourseMutation,
   useCreateLessonMutation,
   useCreateModuleMutation,
@@ -13,7 +12,6 @@ import {
   useEnrollChildMutation,
   useEvaluateSubmissionMutation,
   useGetReviewWorkQuery,
-  useGetTeacherAssignmentsQuery,
   useGetTeacherAvailabilityQuery,
   useGetTeacherClassesQuery,
   useGetTeacherCoursesQuery,
@@ -31,6 +29,8 @@ import {
   useUploadLessonAssetMutation,
 } from '../store/api'
 import { ActionFeedback, EmptyState, Panel, PortalDialog, QueryFeedback } from './PortalShared'
+import { FileDropzone } from '../components/FileDropzone'
+import { QuizBuilder } from '../components/QuizBuilder'
 import { SessionDialog } from './SessionDialog'
 import { WeeklyClassGrid } from './WeeklyClassGrid'
 import { ListSkeleton, StatsSkeleton } from '../components/Skeleton'
@@ -492,14 +492,12 @@ function CourseCurriculum({
   const data = asObject(curriculum.data)
   const course = asObject(data.course)
   const modules = asArray(data.modules)
-  const assignments = useGetTeacherAssignmentsQuery(undefined, { skip: !accessToken })
   const quizzes = useGetTeacherQuizzesQuery(undefined, { skip: !accessToken })
   const [createModule] = useCreateModuleMutation()
   const [createLesson] = useCreateLessonMutation()
   const [updateLesson] = useUpdateLessonMutation()
   const [uploadLessonAsset] = useUploadLessonAssetMutation()
   const [addLessonResource] = useAddLessonResourceMutation()
-  const [createAssignment] = useCreateAssignmentMutation()
   const [createQuiz] = useCreateQuizMutation()
   useEffect(() => {
     if (
@@ -529,9 +527,6 @@ function CourseCurriculum({
     classNumber: index + 1,
   }))
   const editorLessonId = lessonEditor?.lesson ? idOf(lessonEditor.lesson) : ''
-  const classAssignments = asArray(assignments.data).filter(
-    (assignment) => idOf(assignment.lessonId) === editorLessonId,
-  )
   const classQuizzes = asArray(quizzes.data).filter(
     (quiz) => idOf(quiz.lessonId) === editorLessonId,
   )
@@ -579,7 +574,11 @@ function CourseCurriculum({
       if (!result) return
       const inputName = upload.kind === 'slides' ? 'slidesFile' : 'expectedImageFile'
       const fileInput = form.elements.namedItem(inputName)
-      if (fileInput instanceof HTMLInputElement) fileInput.value = ''
+      if (fileInput instanceof HTMLInputElement) {
+        fileInput.value = ''
+        // Tell the drop area the file is gone so it stops showing it.
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+      }
     }
   }
 
@@ -689,11 +688,12 @@ function CourseCurriculum({
               rows={3}
               defaultValue={valueText(lessonEditor.lesson?.expectedResult, '')}
             /></label>
-            <label>Slides (PDF/PPT)<input
+            <FileDropzone
               name="slidesFile"
-              type="file"
+              label="Slides"
+              typeLabel="PDF or PowerPoint file"
               accept=".pdf,.ppt,.pptx,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-            /></label>
+            />
             {asArray(lessonEditor.lesson?.resources)
               .filter((resource) => ['PDF', 'PPT', 'DOCUMENT'].includes(valueText(resource.type)))
               .map((resource) => (
@@ -701,11 +701,13 @@ function CourseCurriculum({
                   Current slides: {valueText(resource.title)}
                 </a>
               ))}
-            <label>Expected result photo (JPG/PNG/WebP)<input
+            <FileDropzone
               name="expectedImageFile"
-              type="file"
+              label="Expected result photo"
+              typeLabel="JPG, PNG or WebP image"
+              icon="image"
               accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-            /></label>
+            />
             {typeof lessonEditor.lesson?.expectedImageUrl === 'string' && (
               <a className="portal-expected-image-link" href={lessonEditor.lesson.expectedImageUrl} target="_blank" rel="noreferrer">
                 <img
@@ -738,82 +740,19 @@ function CourseCurriculum({
           {lessonEditor.lesson && (
             <div className="portal-class-activities">
               <section>
-                <h3>Assignments</h3>
-                <form
-                  className="portal-modal-form"
-                  onSubmit={async (event) => {
-                    event.preventDefault()
-                    const form = event.currentTarget
-                    const values = new FormData(form)
-                    const result = await actions.execute(
-                      () => createAssignment({
-                        courseId,
-                        lessonId: idOf(lessonEditor.lesson),
-                        title: values.get('title'),
-                        instructions: values.get('instructions'),
-                        maxScore: Number(values.get('maxScore')),
-                        dueAt: values.get('dueAt') || undefined,
-                      }).unwrap(),
-                      'Assignment created',
-                    )
-                    if (result) form.reset()
-                  }}
-                >
-                  <label>Assignment title<input name="title" required minLength={2} maxLength={160} /></label>
-                  <label>Maximum score<input name="maxScore" type="number" min="1" defaultValue="100" required /></label>
-                  <label>Due date<input name="dueAt" type="datetime-local" /></label>
-                  <label>Instructions<textarea name="instructions" rows={3} required maxLength={8000} /></label>
-                  <button type="submit" disabled={actions.busy}>Add assignment</button>
-                </form>
-                <QueryFeedback loading={assignments.isLoading} error={assignments.error} />
-                {classAssignments.length === 0
-                  ? <p className="portal-modal-hint">No assignments for this class yet.</p>
-                  : (
-                    <div className="portal-list">
-                      {classAssignments.map((assignment) => (
-                        <article className="portal-list-item" key={idOf(assignment)}>
-                          <div><strong>{valueText(assignment.title)}</strong></div>
-                          <span>Due {displayDate(assignment.dueAt)}</span>
-                        </article>
-                      ))}
-                    </div>
-                  )}
-              </section>
-              <section>
-                <h3>Quiz</h3>
-                <form
-                  className="portal-modal-form"
-                  onSubmit={async (event) => {
-                    event.preventDefault()
-                    const form = event.currentTarget
-                    const values = new FormData(form)
-                    const choices = ['choice0', 'choice1', 'choice2', 'choice3']
-                      .map((key) => String(values.get(key) ?? '').trim())
-                      .filter(Boolean)
-                    const result = await actions.execute(
-                      () => createQuiz({
-                        courseId,
-                        lessonId: idOf(lessonEditor.lesson),
-                        title: values.get('title'),
-                        questions: [{
-                          prompt: values.get('prompt'),
-                          choices,
-                          correctChoice: Number(values.get('correctChoice')),
-                        }],
-                      }).unwrap(),
-                      'Quiz created',
-                    )
-                    if (result) form.reset()
-                  }}
-                >
-                  <label>Quiz title<input name="title" required minLength={2} maxLength={160} /></label>
-                  <label>Question<input name="prompt" required maxLength={2000} /></label>
-                  {[0, 1, 2, 3].map((index) => (
-                    <label key={index}>Choice {index + 1}<input name={`choice${index}`} required maxLength={500} /></label>
+                <h3>Quizzes</h3>
+                <QuizBuilder
+                  busy={actions.busy}
+                  onSubmit={async (quiz) => Boolean(await actions.execute(
+                    () => createQuiz({
+                      courseId,
+                      lessonId: idOf(lessonEditor.lesson),
+                      title: quiz.title,
+                      questions: quiz.questions,
+                    }).unwrap(),
+                    `Quiz created with ${quiz.questions.length} question${quiz.questions.length === 1 ? '' : 's'}`,
                   ))}
-                  <label>Correct choice<select name="correctChoice">{[0, 1, 2, 3].map((choice) => <option key={choice} value={choice}>{choice + 1}</option>)}</select></label>
-                  <button type="submit" disabled={actions.busy}>Add quiz</button>
-                </form>
+                />
                 <QueryFeedback loading={quizzes.isLoading} error={quizzes.error} />
                 {classQuizzes.length === 0
                   ? <p className="portal-modal-hint">No quizzes for this class yet.</p>
@@ -822,7 +761,7 @@ function CourseCurriculum({
                       {classQuizzes.map((quiz) => (
                         <article className="portal-list-item" key={idOf(quiz)}>
                           <div><strong>{valueText(quiz.title)}</strong></div>
-                          <span>{asArray(quiz.questions).length} question</span>
+                          <span>{asArray(quiz.questions).length} question{asArray(quiz.questions).length === 1 ? '' : 's'}</span>
                         </article>
                       ))}
                     </div>

@@ -517,12 +517,11 @@
   background: #232527;
   font: 13px var(--ref-font);
 }
-.portal-modal-form input[type="file"] { min-height: 48px; padding: 8px; }
 .portal-expected-image-link { width: fit-content; max-width: 100%; }
 .portal-expected-image { display: block; max-width: min(100%, 360px); max-height: 240px; border: 1px solid var(--ref-border); border-radius: 6px; object-fit: contain; }
 .portal-modal-form textarea { resize: vertical; }
 .portal-modal-form input:focus, .portal-modal-form textarea:focus, .portal-modal-form select:focus { border-color: var(--ref-teal-light); outline: 2px solid rgba(91, 186, 210, .2); }
-.portal-class-activities { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding-top: 4px; }
+.portal-class-activities { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding-top: 4px; }
 .portal-class-activities > section { min-width: 0; display: grid; align-content: start; gap: 12px; padding: 14px; border: 1px solid var(--ref-border); border-radius: 7px; background: rgba(35, 37, 39, .42); }
 .portal-class-activities h3 { margin: 0; color: var(--ref-text); font-size: 15px; }
 .portal-modal-hint { margin: 0; color: var(--ref-subtle); font-size: 12px; line-height: 1.5; }
@@ -897,3 +896,83 @@
   outline: 2px solid rgba(91, 186, 210, .55);
   outline-offset: 2px;
 }
+
+/* File upload drop area */
+.portal-dropzone-field { min-width: 0; display: grid; gap: 7px; }
+.portal-dropzone-label { color: var(--ref-muted); font-size: 12.5px; }
+.portal-dropzone {
+  position: relative;
+  min-height: 84px;
+  display: flex;
+  align-items: center;
+  padding: 14px 16px;
+  border: 1.5px dashed rgba(255, 255, 255, .22);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .03);
+  transition: border-color .18s, background .18s, box-shadow .18s;
+}
+.portal-dropzone:hover { border-color: var(--ref-teal-light); background: rgba(25, 133, 161, .08); }
+.portal-dropzone:focus-within { border-color: var(--ref-teal-light); box-shadow: 0 0 0 3px rgba(91, 186, 210, .25); }
+.portal-dropzone.is-dragging { border-style: solid; border-color: var(--ref-teal-light); background: rgba(25, 133, 161, .16); }
+.portal-dropzone.has-file { border-style: solid; border-color: rgba(255, 255, 255, .16); }
+/* The real input covers the whole area: clicking anywhere opens the device's file picker. */
+.portal-dropzone-input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.portal-dropzone-body { width: 100%; display: flex; align-items: center; gap: 12px; min-width: 0; pointer-events: none; }
+.portal-dropzone-icon { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; color: var(--ref-teal-light); background: rgba(25, 133, 161, .16); }
+.portal-dropzone-copy { min-width: 0; display: grid; gap: 2px; }
+.portal-dropzone-copy strong { color: var(--ref-text); font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.portal-dropzone-copy > span { color: var(--ref-muted); font-size: 12px; }
+.portal-dropzone-tap { display: none; }
+@media (hover: none) { .portal-dropzone-drag { display: none; } .portal-dropzone-tap { display: inline; } }
+.portal-modal-form .portal-dropzone .portal-dropzone-remove,
+.portal-dropzone .portal-dropzone-remove {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--ref-border);
+  border-radius: 10px;
+  color: var(--ref-text);
+  background: rgba(255, 255, 255, .05);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.portal-modal-form .portal-dropzone .portal-dropzone-remove:hover { border-color: #ff9b94; color: #ff9b94; background: rgba(255, 155, 148, .1); }
+.portal-dropzone-remove:focus-visible { outline: 2px solid rgba(91, 186, 210, .55); outline-offset: 2px; }
+.portal-dropzone-error { margin: 0; color: #ff9b94; font-size: 12.5px; }
+.portal-dropzone-error[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .portal-dropzone { transition: none; } }
+
+/* Quiz builder */
+.quiz-builder { gap: 14px; }
+.quiz-question-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 14px; }
+.quiz-question { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--ref-border); border-radius: 12px; background: rgba(255, 255, 255, .03); }
+.quiz-question-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.quiz-question-head strong { color: var(--ref-text); font-size: 14px; }
+.quiz-options { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+.quiz-options legend { padding: 0; margin-bottom: 8px; color: var(--ref-muted); font-size: 12.5px; }
+.quiz-option { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.quiz-option input[type="radio"] { width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; accent-color: var(--ref-teal-light); cursor: pointer; }
+.quiz-option-text { min-width: 0; }
+.portal-modal-form .quiz-icon-button {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  min-height: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--ref-border);
+  border-radius: 10px;
+  color: var(--ref-text);
+  background: rgba(255, 255, 255, .05);
+  cursor: pointer;
+}
+.portal-modal-form .quiz-icon-button:hover { border-color: #ff9b94; color: #ff9b94; background: rgba(255, 155, 148, .1); }
+.portal-modal-form .quiz-icon-button:focus-visible { outline: 2px solid rgba(91, 186, 210, .55); outline-offset: 2px; }
+.portal-modal-form .quiz-add { width: fit-content; min-height: 36px; padding: 7px 12px; gap: 6px; font-size: 12.5px; }
+.quiz-summary { margin: 0; color: var(--ref-muted); font-size: 12.5px; }

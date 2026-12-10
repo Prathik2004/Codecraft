@@ -223,10 +223,6 @@ export const api = createApi({
         query: () => '/teacher/students',
         providesTags: ['Portal'],
       }),
-      getTeacherAssignments: build.query<unknown[], void>({
-        query: () => '/teacher/assignments',
-        providesTags: ['Portal'],
-      }),
       getTeacherQuizzes: build.query<unknown[], void>({
         query: () => '/teacher/quizzes',
         providesTags: ['Portal'],
@@ -309,11 +305,6 @@ export const api = createApi({
           body,
         }),
       ),
-      createAssignment: portalMutation<Body>((body) => ({
-        url: '/teacher/assignments',
-        method: 'POST',
-        body,
-      })),
       createQuiz: portalMutation<Body>((body) => ({
         url: '/teacher/quizzes',
         method: 'POST',
@@ -453,7 +444,6 @@ export const {
   useGetTeacherCoursesQuery,
   useGetTeacherCurriculumQuery,
   useGetTeacherStudentsQuery,
-  useGetTeacherAssignmentsQuery,
   useGetTeacherQuizzesQuery,
   useGetTeacherClassesQuery,
   useGetTeacherPaymentsQuery,
@@ -468,7 +458,6 @@ export const {
   useUpdateLessonMutation,
   useUploadLessonAssetMutation,
   useAddLessonResourceMutation,
-  useCreateAssignmentMutation,
   useCreateQuizMutation,
   useCreateStudentMutation,
   useResendInvitationMutation,
