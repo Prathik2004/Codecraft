@@ -92,6 +92,14 @@ export function useLiveRoom({ classId, localStream, fallbackIceServers, observe 
   const [recording, setRecording] = useState(false)
   const [captionsOn, setCaptionsOn] = useState(false)
   const [captions, setCaptions] = useState<Caption[]>([])
+  // Emoji reactions on screen right now, by whose tile they belong to ('self' for your own).
+  const [reactions, setReactions] = useState<{ id: number; socketId: string; emoji: string }[]>([])
+  const reactionId = useRef(0)
+  const showReaction = useCallback((socketId: string, emoji: string) => {
+    const id = ++reactionId.current
+    setReactions((current) => [...current.filter((item) => item.socketId !== socketId), { id, socketId, emoji }])
+    window.setTimeout(() => setReactions((current) => current.filter((item) => item.id !== id)), 2_600)
+  }, [])
   const [whiteboardOps, setWhiteboardOps] = useState<WhiteboardOp[]>([])
   const [sharedCode, setSharedCode] = useState<SharedCode | null>(null)
   const [codeMode, setCodeMode] = useState<CodeMode>('everyone')
@@ -463,6 +471,9 @@ export function useLiveRoom({ classId, localStream, fallbackIceServers, observe 
     socket.on('peer-focus', ({ socketId, visible }: { socketId: string; visible: boolean }) => {
       updatePeer(socketId, { focused: visible })
     })
+    socket.on('peer-reaction', ({ socketId, emoji }: { socketId: string; emoji: string }) => {
+      if (typeof socketId === 'string' && typeof emoji === 'string') showReaction(socketId, emoji)
+    })
     socket.on('signal', (message) => {
       void handleSignal(message)
     })
@@ -528,7 +539,7 @@ export function useLiveRoom({ classId, localStream, fallbackIceServers, observe 
       closeAllLinks()
       socket.disconnect()
     })
-  }, [classId, closeAllLinks, closeLink, createLink, createSharedCode, dispatch, handleSignal, observe, store, updatePeer])
+  }, [classId, closeAllLinks, closeLink, createLink, createSharedCode, dispatch, handleSignal, observe, showReaction, store, updatePeer])
 
   const leave = useCallback(() => {
     const socket = socketRef.current
@@ -664,6 +675,15 @@ export function useLiveRoom({ classId, localStream, fallbackIceServers, observe 
     setCaptionsActive: useCallback((active: boolean) => emit('captions', { active }), [emit]),
     sendCaption,
     sendFocus: useCallback((visible: boolean) => emit('focus', { visible }), [emit]),
+    reactions,
+    /** Shows a reaction on your own tile and sends it to everyone else. */
+    sendReaction: useCallback(
+      (emoji: string) => {
+        showReaction('self', emoji)
+        emit('reaction', { emoji })
+      },
+      [emit, showReaction],
+    ),
     clearNotice: useCallback(() => setRoomNotice(null), []),
   }
 }

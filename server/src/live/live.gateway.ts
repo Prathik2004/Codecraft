@@ -150,6 +150,18 @@ function logFailure(what: string) {
 }
 
 /** A small token bucket so one socket cannot flood the room or the database. */
+/** The reactions anyone in a class can send (the client offers exactly these). */
+export const LIVE_REACTIONS: readonly string[] = [
+  '👍',
+  '👎',
+  '✌️',
+  '✋',
+  '🤟',
+  '❤️',
+  '🎉',
+  '😂',
+];
+
 function rateLimiter(capacity: number, refillPerSecond: number) {
   let tokens = capacity;
   let last = Date.now();
@@ -389,6 +401,7 @@ export function attachLiveGateway(
     const allowChat = rateLimiter(5, 1);
     const allowCaption = rateLimiter(20, 4);
     const allowFocus = rateLimiter(10, 0.5);
+    const allowReaction = rateLimiter(6, 0.5);
 
     const inRoom = () => {
       const room = roomOf(socket);
@@ -774,6 +787,18 @@ export function attachLiveGateway(
           at: new Date(),
         }),
       ).catch(logFailure('record a focus change'));
+    });
+
+    // ---- Reactions: a big emoji over someone's video, from a hand gesture or the reaction button.
+    socket.on('reaction', (payload: unknown) => {
+      const current = inRoom();
+      if (!current || current.role === LiveParticipantRole.OBSERVER) return;
+      const emoji = asRecord(payload).emoji;
+      if (typeof emoji !== 'string' || !LIVE_REACTIONS.includes(emoji)) return;
+      if (!allowReaction()) return;
+      socket
+        .to(current.classId)
+        .emit('peer-reaction', { socketId: socket.id, emoji });
     });
 
     // ---- Captions: each browser transcribes its own microphone and shares the text.
