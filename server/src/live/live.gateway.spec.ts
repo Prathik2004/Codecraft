@@ -159,6 +159,15 @@ describe('live class gateway', () => {
     return new Promise<T>((resolve) => socket.once(event, resolve));
   }
 
+  it('answers polling requests with and without the trailing slash', async () => {
+    // Vercel forwards "/socket.io/?…" as "/socket.io?…"; both must reach Socket.IO, not a 404.
+    for (const path of ['/socket.io/', '/socket.io']) {
+      const response = await fetch(`${url}${path}?EIO=4&transport=polling`);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toMatch(/^0\{"sid":/);
+    }
+  });
+
   it('refuses a connection without a valid token', async () => {
     const socket = client('nobody');
     const error = await next<Error>(socket, 'connect_error');

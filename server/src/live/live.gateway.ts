@@ -236,6 +236,9 @@ export function attachLiveGateway(
     httpServer,
     {
       path: '/socket.io',
+      // Also answer "/socket.io?…" without the trailing slash: Vercel's rewrite drops that slash
+      // when it forwards the request here, and the request then fell through to a 404.
+      addTrailingSlash: false,
       cors: { origin: options.corsOrigin, credentials: true },
       maxHttpBufferSize: 100_000,
       serveClient: false,
