@@ -8,6 +8,13 @@ import {
 import jwt from 'jsonwebtoken';
 import { runAsAuditActor } from '../common/audit/audit-context';
 import {
+  authFailure,
+  recordAuthEvent,
+  withAuthAudit,
+  type AuthAuditSubject,
+} from '../common/audit/audit-auth';
+import { AuditAction } from '../common/audit/audit-log.schema';
+import {
   BadRequestException,
   ConflictException,
   UnauthorizedException,
@@ -53,25 +60,41 @@ export class AuthService {
   private readonly config = process.env;
 
   async login(credentials: LoginDto): Promise<TokenPair> {
+    const subject: AuthAuditSubject = { email: credentials.email };
+    return withAuthAudit(AuditAction.LOGIN, subject, () =>
+      this.loginAudited(credentials, subject),
+    );
+  }
+
+  private async loginAudited(
+    credentials: LoginDto,
+    subject: AuthAuditSubject,
+  ): Promise<TokenPair> {
     const user = await this.users
       .findOne({ email: credentials.email })
       .select('+passwordHash');
-    if (
-      !user ||
-      !user.isActive ||
-      !(await compare(credentials.password, user.passwordHash))
-    ) {
-      throw new UnauthorizedException('Invalid email or password');
+    const invalid = () =>
+      new UnauthorizedException('Invalid email or password');
+    if (!user) throw authFailure('UNKNOWN_EMAIL', invalid());
+    subject.userId = user._id.toString();
+    subject.role = user.role;
+    if (!user.isActive) throw authFailure('ACCOUNT_INACTIVE', invalid());
+    if (!(await compare(credentials.password, user.passwordHash))) {
+      throw authFailure('WRONG_PASSWORD', invalid());
     }
     if (
       user.mustChangePassword &&
       user.mustChangePasswordUntil &&
       user.mustChangePasswordUntil <= new Date()
     ) {
-      throw new UnauthorizedException(
-        'Temporary password has expired; contact your teacher for a new one',
+      throw authFailure(
+        'TEMPORARY_PASSWORD_EXPIRED',
+        new UnauthorizedException(
+          'Temporary password has expired; contact your teacher for a new one',
+        ),
       );
     }
+    subject.metadata = { mustChangePassword: user.mustChangePassword };
 
     const tokens = this.issueTokenPair(
       user._id.toString(),
@@ -90,9 +113,25 @@ export class AuthService {
   }
 
   async registerTeacher(input: TeacherRegistrationDto): Promise<TokenPair> {
+    const subject: AuthAuditSubject = {
+      email: input.email,
+      role: UserRole.TEACHER,
+    };
+    return withAuthAudit(AuditAction.SIGNUP, subject, () =>
+      this.registerTeacherAudited(input, subject),
+    );
+  }
+
+  private async registerTeacherAudited(
+    input: TeacherRegistrationDto,
+    subject: AuthAuditSubject,
+  ): Promise<TokenPair> {
     const existing = await this.users.exists({ email: input.email }).exec();
     if (existing) {
-      throw new ConflictException('An account with this email already exists');
+      throw authFailure(
+        'EMAIL_ALREADY_REGISTERED',
+        new ConflictException('An account with this email already exists'),
+      );
     }
 
     const user = new this.users({
@@ -133,8 +172,9 @@ export class AuthService {
       });
     } catch (error) {
       if (isDuplicateKeyError(error)) {
-        throw new ConflictException(
-          'An account with this email already exists',
+        throw authFailure(
+          'EMAIL_ALREADY_REGISTERED',
+          new ConflictException('An account with this email already exists'),
         );
       }
       throw error;
@@ -142,19 +182,38 @@ export class AuthService {
       await session.endSession();
     }
 
+    subject.userId = user._id.toString();
     return tokens;
   }
 
   async refresh(refreshToken: string): Promise<TokenPair> {
+    const subject: AuthAuditSubject = {};
+    return withAuthAudit(AuditAction.TOKEN_REFRESH, subject, () =>
+      this.refreshAudited(refreshToken, subject),
+    );
+  }
+
+  private async refreshAudited(
+    refreshToken: string,
+    subject: AuthAuditSubject,
+  ): Promise<TokenPair> {
     let payload: RefreshTokenPayload;
     try {
       payload = this.verifyRefreshToken(refreshToken);
     } catch {
-      throw new UnauthorizedException('Invalid or expired refresh token');
+      throw authFailure(
+        'INVALID_OR_EXPIRED_TOKEN',
+        new UnauthorizedException('Invalid or expired refresh token'),
+      );
     }
     if (payload.type !== 'refresh') {
-      throw new UnauthorizedException('Invalid refresh token');
+      throw authFailure(
+        'WRONG_TOKEN_TYPE',
+        new UnauthorizedException('Invalid refresh token'),
+      );
     }
+    subject.userId = payload.sub;
+    subject.role = payload.role;
 
     const user = await this.users
       .findById(payload.sub)
@@ -166,8 +225,12 @@ export class AuthService {
       !user.refreshTokenHash ||
       !this.equalHashes(user.refreshTokenHash, presentedHash)
     ) {
-      throw new UnauthorizedException('Refresh token has been revoked');
+      throw authFailure(
+        'TOKEN_REVOKED',
+        new UnauthorizedException('Refresh token has been revoked'),
+      );
     }
+    subject.email = user.email;
 
     const pair = this.issueTokenPair(
       user._id.toString(),
@@ -183,13 +246,21 @@ export class AuthService {
       ),
     );
     if (updated.modifiedCount !== 1) {
-      throw new UnauthorizedException('Refresh token has already been used');
+      throw authFailure(
+        'TOKEN_REUSED',
+        new UnauthorizedException('Refresh token has already been used'),
+      );
     }
     return pair;
   }
 
   async logout(refreshToken?: string): Promise<void> {
     if (!refreshToken) {
+      await recordAuthEvent(
+        AuditAction.LOGOUT,
+        { metadata: { sessionEnded: false } },
+        { reason: 'NO_SESSION' },
+      );
       return;
     }
 
@@ -197,18 +268,30 @@ export class AuthService {
     try {
       payload = this.verifyRefreshToken(refreshToken);
     } catch {
+      await recordAuthEvent(
+        AuditAction.LOGOUT,
+        { metadata: { sessionEnded: false } },
+        { reason: 'INVALID_OR_EXPIRED_TOKEN' },
+      );
       return;
     }
     if (payload.type === 'refresh') {
-      await runAsAuditActor(payload.sub, payload.role, () =>
-        this.users.updateOne(
-          {
-            _id: payload.sub,
-            refreshTokenHash: this.hashToken(refreshToken),
-          },
-          { $unset: { refreshTokenHash: 1 } },
-        ),
-      );
+      const subject: AuthAuditSubject = {
+        userId: payload.sub,
+        role: payload.role,
+      };
+      await withAuthAudit(AuditAction.LOGOUT, subject, async () => {
+        const result = await runAsAuditActor(payload.sub, payload.role, () =>
+          this.users.updateOne(
+            {
+              _id: payload.sub,
+              refreshTokenHash: this.hashToken(refreshToken),
+            },
+            { $unset: { refreshTokenHash: 1 } },
+          ),
+        );
+        subject.metadata = { sessionEnded: result.modifiedCount === 1 };
+      });
     }
   }
 
@@ -217,9 +300,24 @@ export class AuthService {
     currentPassword: string,
     newPassword: string,
   ): Promise<TokenPair> {
+    const subject: AuthAuditSubject = { userId };
+    return withAuthAudit(AuditAction.PASSWORD_CHANGE, subject, () =>
+      this.changePasswordAudited(userId, currentPassword, newPassword, subject),
+    );
+  }
+
+  private async changePasswordAudited(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+    subject: AuthAuditSubject,
+  ): Promise<TokenPair> {
     if (newPassword.length < 8 || Buffer.byteLength(newPassword, 'utf8') > 72) {
-      throw new BadRequestException(
-        'Password must be at least 8 characters and no more than 72 UTF-8 bytes',
+      throw authFailure(
+        'WEAK_PASSWORD',
+        new BadRequestException(
+          'Password must be at least 8 characters and no more than 72 UTF-8 bytes',
+        ),
       );
     }
     const user = await this.users
@@ -227,10 +325,18 @@ export class AuthService {
       .select('+passwordHash')
       .exec();
     if (!user || !user.isActive) {
-      throw new UnauthorizedException('Account is unavailable');
+      throw authFailure(
+        'ACCOUNT_UNAVAILABLE',
+        new UnauthorizedException('Account is unavailable'),
+      );
     }
+    subject.role = user.role;
+    subject.email = user.email;
     if (!(await compare(currentPassword, user.passwordHash))) {
-      throw new UnauthorizedException('Current password is incorrect');
+      throw authFailure(
+        'WRONG_CURRENT_PASSWORD',
+        new UnauthorizedException('Current password is incorrect'),
+      );
     }
     const passwordHash = await hash(newPassword, 12);
     const tokens = this.issueTokenPair(
@@ -251,7 +357,10 @@ export class AuthService {
       },
     );
     if (updated.matchedCount !== 1) {
-      throw new UnauthorizedException('Account is unavailable');
+      throw authFailure(
+        'ACCOUNT_UNAVAILABLE',
+        new UnauthorizedException('Account is unavailable'),
+      );
     }
     return tokens;
   }
@@ -263,8 +372,18 @@ export class AuthService {
   async requestPasswordReset(email: string): Promise<void> {
     const user = await this.users.findOne({ email, isActive: true });
     if (!user) {
+      await recordAuthEvent(
+        AuditAction.PASSWORD_RESET_REQUEST,
+        { email },
+        { reason: 'UNKNOWN_EMAIL' },
+      );
       return;
     }
+    const subject: AuthAuditSubject = {
+      userId: user._id.toString(),
+      role: user.role,
+      email: user.email,
+    };
     const token = randomBytes(32).toString('base64url');
     const expiresAt = new Date(
       Date.now() + PASSWORD_RESET_TTL_MINUTES * 60_000,
@@ -285,7 +404,15 @@ export class AuthService {
         token,
         expiresInMinutes: PASSWORD_RESET_TTL_MINUTES,
       });
+      await recordAuthEvent(AuditAction.PASSWORD_RESET_REQUEST, {
+        ...subject,
+        metadata: { expiresInMinutes: PASSWORD_RESET_TTL_MINUTES },
+      });
     } catch (error) {
+      await recordAuthEvent(AuditAction.PASSWORD_RESET_REQUEST, subject, {
+        error,
+        reason: 'EMAIL_DELIVERY_FAILED',
+      });
       // The link was never delivered, so make sure it cannot be used.
       await this.users.updateOne(
         { _id: user._id },
@@ -308,9 +435,23 @@ export class AuthService {
   }
 
   async resetPassword(token: string, newPassword: string): Promise<void> {
+    const subject: AuthAuditSubject = {};
+    return withAuthAudit(AuditAction.PASSWORD_RESET, subject, () =>
+      this.resetPasswordAudited(token, newPassword, subject),
+    );
+  }
+
+  private async resetPasswordAudited(
+    token: string,
+    newPassword: string,
+    subject: AuthAuditSubject,
+  ): Promise<void> {
     if (newPassword.length < 8 || Buffer.byteLength(newPassword, 'utf8') > 72) {
-      throw new BadRequestException(
-        'Password must be at least 8 characters and no more than 72 UTF-8 bytes',
+      throw authFailure(
+        'WEAK_PASSWORD',
+        new BadRequestException(
+          'Password must be at least 8 characters and no more than 72 UTF-8 bytes',
+        ),
       );
     }
     const passwordHash = await hash(newPassword, 12);
@@ -333,10 +474,16 @@ export class AuthService {
       },
     );
     if (!updated) {
-      throw new BadRequestException(
-        'This reset link is invalid, has expired, or was already used. Request a new one.',
+      throw authFailure(
+        'INVALID_OR_EXPIRED_LINK',
+        new BadRequestException(
+          'This reset link is invalid, has expired, or was already used. Request a new one.',
+        ),
       );
     }
+    subject.userId = updated._id.toString();
+    subject.role = updated.role;
+    subject.email = updated.email;
   }
 
   private issueTokenPair(

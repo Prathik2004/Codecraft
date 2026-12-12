@@ -63,7 +63,7 @@ All endpoints are under `/api/v1`.
 - `auth`: login, refresh, logout, current account, and password change.
 - `enquiries`: public enquiry submission.
 - `audit`: authenticated, actor-scoped audit history with date, action,
-  category (`DATA`, `HTTP`, `EMAIL`), outcome, entity and request id filters
+  category (`DATA`, `HTTP`, `EMAIL`, `AUTH`), outcome, entity and request id filters
   and bounded pagination.
 - `teacher`: dashboard, students and links, courses/curriculum and asset
   uploads, enrollments, availability, classes, assignments/review, quizzes,
@@ -112,7 +112,7 @@ secure manual delivery.
 Every operation is written to the `audit_logs` collection. Each entry has the
 actor (user id and role, or `ANONYMOUS`/`SYSTEM`), action, outcome
 (`SUCCESS`/`FAILURE`), entity and entity id, timestamp, request id, IP and user
-agent. Entries come in three categories:
+agent. Entries come in four categories:
 
 - `DATA`: every create, update and delete on every Mongoose model (save/create,
   insertMany, update/replace/delete, one or many), with redacted before/after
@@ -127,6 +127,12 @@ agent. Entries come in three categories:
   learner's name), and the provider's reason on failure. New email types get
   this automatically by going through `deliver`; pass an `EmailAuditInfo` to
   name their template.
+
+- `AUTH`: sign-up, sign-in, sign-out, session refresh, password change, password
+  reset request and password reset, each with the user id, role and email (the
+  email as typed for failed attempts), outcome and a reason on failure such as
+  `WRONG_PASSWORD`, `UNKNOWN_EMAIL`, `ACCOUNT_INACTIVE`,
+  `EMAIL_ALREADY_REGISTERED`, `TOKEN_REVOKED` or `INVALID_OR_EXPIRED_LINK`.
 
 All entries of one request share its `requestId`, which is also returned in the
 `x-request-id` response header. Passwords, tokens, hashes, API keys, cookies and
