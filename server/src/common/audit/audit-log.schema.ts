@@ -9,6 +9,8 @@ export enum AuditCategory {
   HTTP = 'HTTP',
   /** An email was handed to SendGrid, or failed to be. */
   EMAIL = 'EMAIL',
+  /** Sign-up, sign-in, sign-out, session refresh and password changes. */
+  AUTH = 'AUTH',
 }
 
 export enum AuditAction {
@@ -17,6 +19,13 @@ export enum AuditAction {
   DELETE = 'DELETE',
   HTTP_REQUEST = 'HTTP_REQUEST',
   EMAIL_SEND = 'EMAIL_SEND',
+  SIGNUP = 'SIGNUP',
+  LOGIN = 'LOGIN',
+  LOGOUT = 'LOGOUT',
+  TOKEN_REFRESH = 'TOKEN_REFRESH',
+  PASSWORD_CHANGE = 'PASSWORD_CHANGE',
+  PASSWORD_RESET_REQUEST = 'PASSWORD_RESET_REQUEST',
+  PASSWORD_RESET = 'PASSWORD_RESET',
 }
 
 export enum AuditOutcome {
@@ -76,6 +85,15 @@ export interface AuditEmailDetails {
   metadata?: Record<string, unknown>;
 }
 
+export interface AuditAuthDetails {
+  /** The email the person signed in or signed up with (as typed, for failed attempts). */
+  email?: string;
+  /** Why the attempt failed, e.g. `WRONG_PASSWORD` or `UNKNOWN_EMAIL`. */
+  reason?: string;
+  /** Non-secret extras, e.g. whether a temporary password must be changed. */
+  metadata?: Record<string, unknown>;
+}
+
 export interface AuditLog {
   _id: string;
   category: AuditCategory;
@@ -88,6 +106,7 @@ export interface AuditLog {
   changes: AuditChange[];
   http?: AuditHttpDetails;
   email?: AuditEmailDetails;
+  auth?: AuditAuthDetails;
   error?: AuditError;
   requestId?: string;
   ip?: string;
@@ -128,6 +147,7 @@ export const AuditLogSchema = new Schema<AuditLog>(
     changes: { type: [auditChangeSchema], default: [] },
     http: { type: Schema.Types.Mixed },
     email: { type: Schema.Types.Mixed },
+    auth: { type: Schema.Types.Mixed },
     error: { type: Schema.Types.Mixed },
     requestId: { type: String, trim: true },
     ip: { type: String, trim: true },
@@ -141,3 +161,4 @@ AuditLogSchema.index({ entity: 1, entityId: 1, occurredAt: -1 });
 AuditLogSchema.index({ category: 1, occurredAt: -1 });
 AuditLogSchema.index({ requestId: 1 });
 AuditLogSchema.index({ 'email.to': 1, occurredAt: -1 }, { sparse: true });
+AuditLogSchema.index({ 'auth.email': 1, occurredAt: -1 }, { sparse: true });
