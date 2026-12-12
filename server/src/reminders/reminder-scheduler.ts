@@ -18,8 +18,13 @@ export function startReminderScheduler(
     console.info('Email reminders are turned off (REMINDERS_ENABLED=false)');
     return { stop: () => undefined };
   }
-  if (!environment.SENDGRID_API_KEY || !environment.SENDGRID_FROM_EMAIL) {
-    console.info('Email reminders are off because SendGrid is not configured');
+  if (
+    !environment.CODECRAFT_GMAIL_ADDRESS ||
+    !environment.CODECRAFT_GMAIL_REFRESH_TOKEN
+  ) {
+    console.info(
+      'Email reminders are off because the Codecraft Gmail account is not configured',
+    );
     return { stop: () => undefined };
   }
   const minutes = Number(environment.REMINDER_INTERVAL_MINUTES ?? 15);

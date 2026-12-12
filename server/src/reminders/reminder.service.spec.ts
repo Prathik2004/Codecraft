@@ -13,8 +13,8 @@ import {
 } from '../db/models';
 import {
   EmailDeliveryError,
-  SendGridEmailService,
-} from '../email/sendgrid-email.service';
+  EmailService,
+} from '../email/email.service';
 import { ReminderKind, ReminderLogStatus } from './reminder-log.schema';
 import { ReminderService } from './reminder.service';
 
@@ -32,6 +32,7 @@ const now = new Date('2026-12-12T10:00:00Z');
 const teacher = {
   _id: 'teacher-1',
   name: 'Mr. Rao',
+  email: 'rao@example.com',
   meetingUrl: 'https://meet.google.com/aaa-bbbb-ccc',
 };
 const child = {
@@ -62,7 +63,7 @@ function mockPeople() {
 describe('ReminderService', () => {
   let email: jest.Mocked<
     Pick<
-      SendGridEmailService,
+      EmailService,
       | 'sendClassReminderEmail'
       | 'sendInvoiceReminderEmail'
       | 'sendAssignmentPostedEmail'
@@ -78,7 +79,7 @@ describe('ReminderService', () => {
       sendInvoiceReminderEmail: jest.fn().mockResolvedValue(undefined),
       sendAssignmentPostedEmail: jest.fn().mockResolvedValue(undefined),
     };
-    service = new ReminderService(email as unknown as SendGridEmailService);
+    service = new ReminderService(email as unknown as EmailService);
     claimed = new Set();
     // Behave like the unique index on `key`.
     jest.spyOn(ReminderLogModel, 'create').mockImplementation(((doc: {
@@ -132,6 +133,12 @@ describe('ReminderService', () => {
           classTitle: 'Loops',
           timeZone: 'Asia/Kolkata',
           meetingUrl: teacher.meetingUrl,
+          // Sent from the teacher's Gmail when they have connected it.
+          sender: {
+            teacherId: 'teacher-1',
+            name: 'Mr. Rao',
+            email: 'rao@example.com',
+          },
         }),
       );
       expect(logUpdates).toHaveBeenCalledWith(
@@ -179,7 +186,7 @@ describe('ReminderService', () => {
       jest.spyOn(ClassSessionModel, 'find').mockReturnValue(query([upcoming]));
       jest.spyOn(console, 'error').mockImplementation(() => undefined);
       email.sendClassReminderEmail.mockRejectedValue(
-        new EmailDeliveryError('nope', 'SENDGRID_DELIVERY_FAILED'),
+        new EmailDeliveryError('nope', 'EMAIL_DELIVERY_FAILED'),
       );
       expect(await service.sendClassReminders(now)).toEqual({
         sent: 0,
@@ -221,7 +228,11 @@ describe('ReminderService', () => {
         failed: 0,
       });
       expect(email.sendInvoiceReminderEmail).toHaveBeenCalledWith(
-        expect.objectContaining({ stage: 'DUE_SOON', invoiceNumber: 'INV-1' }),
+        expect.objectContaining({
+          stage: 'DUE_SOON',
+          invoiceNumber: 'INV-1',
+          sender: expect.objectContaining({ teacherId: 'teacher-1' }),
+        }),
       );
     });
 
@@ -308,6 +319,8 @@ describe('ReminderService', () => {
           learnerNames: ['Kabir Sen', 'Meera Sen'],
           courseTitle: 'Python',
           assignmentTitle: 'Write a loop',
+          teacherName: 'Mr. Rao',
+          sender: expect.objectContaining({ email: 'rao@example.com' }),
         }),
       );
       // Calling again (for example on a retry) does not email twice.

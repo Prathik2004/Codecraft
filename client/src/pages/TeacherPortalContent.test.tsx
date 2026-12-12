@@ -10,12 +10,13 @@ vi.mock('./teacher/TeacherTimetable', () => ({ TeacherTimetable: () => <p>timeta
 vi.mock('./teacher/TeacherAvailability', () => ({ TeacherAvailability: () => <p>availability section</p> }))
 vi.mock('./teacher/TeacherPayments', () => ({ TeacherPayments: () => <p>payments section</p> }))
 vi.mock('./teacher/TeacherReview', () => ({ TeacherReview: () => <p>review section</p> }))
+vi.mock('./teacher/TeacherSettings', () => ({ TeacherSettings: () => <p>settings section</p> }))
 
 const { TeacherPortalContent } = await import('./TeacherPortalContent')
 const user = {} as AuthUser
 
 describe('TeacherPortalContent', () => {
-  it.each(['overview', 'students', 'courses', 'timetable', 'availability', 'payments', 'review'])(
+  it.each(['overview', 'students', 'courses', 'timetable', 'availability', 'payments', 'review', 'settings'])(
     'shows the %s section',
     (section) => {
       render(<TeacherPortalContent section={section} accessToken="token" user={user} />)

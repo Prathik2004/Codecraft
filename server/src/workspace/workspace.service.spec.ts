@@ -16,8 +16,8 @@ import {
 import { S3Storage } from '../storage/s3-storage';
 import {
   EmailDeliveryError,
-  SendGridEmailService,
-} from '../email/sendgrid-email.service';
+  EmailService,
+} from '../email/email.service';
 import { UserRole } from '../users/schemas/user.schema';
 import { WorkspaceService } from './workspace.service';
 
@@ -188,7 +188,7 @@ describe('WorkspaceService teacher visibility', () => {
         .spyOn(TeacherStudentModel, 'create')
         .mockResolvedValue([{ _id: newId() }] as never);
       const sendEmail = jest
-        .spyOn(SendGridEmailService.prototype, 'sendStudentRegistrationEmail')
+        .spyOn(EmailService.prototype, 'sendStudentRegistrationEmail')
         .mockImplementation(() =>
           transactionCommitted
             ? Promise.resolve()
@@ -225,8 +225,8 @@ describe('WorkspaceService teacher visibility', () => {
       const { service, sendEmail } = prepareParentRegistration();
       sendEmail.mockRejectedValue(
         new EmailDeliveryError(
-          'SendGrid could not deliver the email.',
-          'SENDGRID_DELIVERY_FAILED',
+          'Gmail could not send the email.',
+          'EMAIL_DELIVERY_FAILED',
         ),
       );
 
@@ -284,7 +284,7 @@ describe('WorkspaceService teacher visibility', () => {
         .spyOn(UserModel, 'findOne')
         .mockReturnValue(resultQuery(parent) as never);
       const sendEmail = jest
-        .spyOn(SendGridEmailService.prototype, 'sendStudentRegistrationEmail')
+        .spyOn(EmailService.prototype, 'sendStudentRegistrationEmail')
         .mockImplementation(() =>
           transactionCommitted
             ? Promise.resolve()
@@ -344,7 +344,7 @@ describe('WorkspaceService teacher visibility', () => {
         .spyOn(UserModel, 'findOne')
         .mockReturnValue(resultQuery(parent) as never);
       const sendEmail = jest.spyOn(
-        SendGridEmailService.prototype,
+        EmailService.prototype,
         'sendStudentRegistrationEmail',
       );
 

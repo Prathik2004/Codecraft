@@ -12,8 +12,9 @@ import {
 } from '../db/models';
 import {
   EmailDeliveryError,
-  SendGridEmailService,
-} from '../email/sendgrid-email.service';
+  EmailService,
+  type TeacherSender,
+} from '../email/email.service';
 import type { InvoiceReminderStage } from '../email/templates/invoice-reminder.template';
 import { ClassSessionStatus } from '../workspace/schemas/class-session.schema';
 import { InvoiceStatus } from '../workspace/schemas/invoice.schema';
@@ -71,6 +72,18 @@ interface ChildInfo {
   lastName: string;
 }
 
+interface TeacherInfo {
+  _id: string;
+  name: string;
+  email: string;
+  meetingUrl?: string;
+}
+
+/** Parent emails go from the teacher's own Gmail when they have connected it. */
+function senderOf(teacher: TeacherInfo): TeacherSender {
+  return { teacherId: teacher._id, name: teacher.name, email: teacher.email };
+}
+
 interface ClaimTarget {
   key: string;
   kind: ReminderKind;
@@ -91,14 +104,15 @@ function learnerName(child: ChildInfo): string {
 }
 
 /**
- * Finds what parents should be reminded about and emails them through {@link SendGridEmailService}.
+ * Finds what parents should be reminded about and emails them through {@link EmailService}
+ * (from the teacher's Gmail when connected, otherwise from the Codecraft account).
  * Every email is claimed in the `reminderlogs` collection first, so each reminder is sent at most once.
  */
 export class ReminderService {
   private readonly settings: ReminderSettings;
 
   constructor(
-    private readonly email = new SendGridEmailService(),
+    private readonly email = new EmailService(),
     settings: Partial<ReminderSettings> = {},
   ) {
     this.settings = { ...DEFAULT_REMINDER_SETTINGS, ...settings };
@@ -149,6 +163,7 @@ export class ReminderService {
       };
       const outcome = await this.sendOnce(target, now, () =>
         this.email.sendClassReminderEmail({
+          sender: senderOf(teacher),
           recipientEmail: parent.email,
           recipientName: parent.name,
           learnerName: learnerName(child),
@@ -225,6 +240,7 @@ export class ReminderService {
       };
       const outcome = await this.sendOnce(target, now, () =>
         this.email.sendInvoiceReminderEmail({
+          sender: senderOf(teacher),
           recipientEmail: parent.email,
           recipientName: parent.name,
           learnerName: learnerName(child),
@@ -321,14 +337,14 @@ export class ReminderService {
       ) ?? 'your course';
     const byParent = new Map<
       string,
-      { parent: ParentInfo; teacherName: string; learners: string[] }
+      { parent: ParentInfo; teacher: TeacherInfo; learners: string[] }
     >();
     for (const pair of pairs) {
       const people = lookup(pair.teacherId, pair.childId);
       if (!people) continue;
       const group = byParent.get(people.parent._id) ?? {
         parent: people.parent,
-        teacherName: people.teacher.name,
+        teacher: people.teacher,
         learners: [],
       };
       group.learners.push(learnerName(people.child));
@@ -336,7 +352,7 @@ export class ReminderService {
     }
 
     let sent = 0;
-    for (const { parent, teacherName, learners } of byParent.values()) {
+    for (const { parent, teacher, learners } of byParent.values()) {
       const outcome = await this.sendOnce(
         {
           key: `${ReminderKind.ASSIGNMENT_POSTED}:${assignment._id}:${parent._id}`,
@@ -346,10 +362,11 @@ export class ReminderService {
         now,
         () =>
           this.email.sendAssignmentPostedEmail({
+            sender: senderOf(teacher),
             recipientEmail: parent.email,
             recipientName: parent.name,
             learnerNames: learners.sort(),
-            teacherName,
+            teacherName: teacher.name,
             courseTitle,
             assignmentTitle: assignment.title,
             dueAt: assignment.dueAt,
@@ -377,7 +394,7 @@ export class ReminderService {
         .lean()
         .exec(),
       TeacherModel.find({ _id: { $in: teacherIds }, isActive: true })
-        .select('_id name meetingUrl')
+        .select('_id name email meetingUrl')
         .lean()
         .exec(),
       TeacherStudentModel.find({
@@ -402,7 +419,7 @@ export class ReminderService {
       children.map((child) => [child._id, child as ChildInfo]),
     );
     const teacherById = new Map(
-      teachers.map((teacher) => [teacher._id, teacher]),
+      teachers.map((teacher) => [teacher._id, teacher as TeacherInfo]),
     );
     const parentById = new Map(
       parents.map((parent) => [parent._id, parent as ParentInfo]),

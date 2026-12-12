@@ -93,9 +93,115 @@ export function validateEnvironment(
       );
     }
   }
+  validateGmailEnvironment(environment);
   durationToMilliseconds(String(environment.ACCESS_TOKEN_EXPIRY));
   durationToMilliseconds(String(environment.REFRESH_TOKEN_EXPIRY));
   return environment;
+}
+
+function present(environment: Record<string, unknown>, key: string): boolean {
+  return typeof environment[key] === 'string' && environment[key].trim() !== '';
+}
+
+/** Each group is all-or-nothing: setting part of one is a configuration mistake. */
+function requireGroup(
+  environment: Record<string, unknown>,
+  label: string,
+  keys: string[],
+): boolean {
+  const missing = keys.filter((key) => !present(environment, key));
+  if (missing.length === keys.length) return false;
+  if (missing.length) {
+    throw new Error(`${label} needs ${missing.join(', ')} to be set as well`);
+  }
+  return true;
+}
+
+/**
+ * Gmail sending is optional (the server starts without it, and emails then fail as "not
+ * configured"), but whatever is set must be complete and well-formed.
+ */
+export function validateGmailEnvironment(
+  environment: Record<string, unknown>,
+): void {
+  const oauth = requireGroup(environment, 'Google OAuth', [
+    'GOOGLE_OAUTH_CLIENT_ID',
+    'GOOGLE_OAUTH_CLIENT_SECRET',
+    'GOOGLE_OAUTH_REDIRECT_URI',
+    'GMAIL_TOKEN_ENCRYPTION_KEY',
+  ]);
+  const codecraft = requireGroup(environment, 'The Codecraft Gmail account', [
+    'CODECRAFT_GMAIL_ADDRESS',
+    'CODECRAFT_GMAIL_REFRESH_TOKEN',
+  ]);
+  const push = requireGroup(environment, 'Gmail bounce tracking', [
+    'GMAIL_PUBSUB_TOPIC',
+    'GMAIL_PUSH_AUDIENCE',
+    'GMAIL_PUSH_SERVICE_ACCOUNT',
+  ]);
+  if ((codecraft || push) && !oauth) {
+    throw new Error(
+      'Set GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REDIRECT_URI and GMAIL_TOKEN_ENCRYPTION_KEY to use Gmail',
+    );
+  }
+  if (oauth) {
+    const key = Buffer.from(
+      String(environment.GMAIL_TOKEN_ENCRYPTION_KEY).trim(),
+      'base64',
+    );
+    if (key.length !== 32) {
+      throw new Error(
+        'GMAIL_TOKEN_ENCRYPTION_KEY must be 32 bytes encoded as base64 (openssl rand -base64 32)',
+      );
+    }
+    let redirect: URL;
+    try {
+      redirect = new URL(String(environment.GOOGLE_OAUTH_REDIRECT_URI));
+    } catch {
+      throw new Error('GOOGLE_OAUTH_REDIRECT_URI must be an absolute URL');
+    }
+    const local = ['localhost', '127.0.0.1'].includes(redirect.hostname);
+    if (redirect.protocol !== 'https:' && !local) {
+      throw new Error(
+        'GOOGLE_OAUTH_REDIRECT_URI must use HTTPS (HTTP is only allowed for localhost)',
+      );
+    }
+  }
+  if (
+    codecraft &&
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+      String(environment.CODECRAFT_GMAIL_ADDRESS),
+    )
+  ) {
+    throw new Error('CODECRAFT_GMAIL_ADDRESS must be an email address');
+  }
+  if (push) {
+    if (
+      !/^projects\/[^/]+\/topics\/[^/]+$/.test(
+        String(environment.GMAIL_PUBSUB_TOPIC),
+      )
+    ) {
+      throw new Error(
+        'GMAIL_PUBSUB_TOPIC must look like projects/<project-id>/topics/<topic>',
+      );
+    }
+    try {
+      if (
+        new URL(String(environment.GMAIL_PUSH_AUDIENCE)).protocol !== 'https:'
+      ) {
+        throw new Error();
+      }
+    } catch {
+      throw new Error(
+        'GMAIL_PUSH_AUDIENCE must be the HTTPS URL of the push endpoint',
+      );
+    }
+  }
+  if (Object.keys(environment).some((key) => key.startsWith('SENDGRID_'))) {
+    console.warn(
+      'SENDGRID_* variables are no longer used and can be removed from the environment.',
+    );
+  }
 }
 
 export function durationToMilliseconds(duration: string): number {
