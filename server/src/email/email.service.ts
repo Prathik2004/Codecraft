@@ -1,4 +1,4 @@
-import sgMail from '@sendgrid/mail';
+import MailComposer from 'nodemailer/lib/mail-composer';
 import { BRAND_NAME, type RenderedEmail } from './templates/layout';
 import { childJoinedClassTemplate } from './templates/child-joined-class.template';
 import { passwordResetTemplate } from './templates/password-reset.template';
@@ -13,6 +13,12 @@ import {
   sanitizeForAudit,
 } from '../common/audit/audit-redact';
 import { recordAuditEntry } from '../common/audit/audit-writer';
+import { codecraftMailboxConfig } from './gmail/gmail-config';
+import {
+  gmailConnections,
+  type GmailConnectionService,
+} from './gmail/gmail-connection.service';
+import { GoogleApiError, sendRawMessage } from './gmail/google-api';
 import {
   classReminderTemplate,
   type ClassReminderTemplateData,
@@ -27,7 +33,7 @@ import {
 } from './templates/assignment-posted.template';
 
 export type EmailDeliveryErrorCode =
-  'SENDGRID_NOT_CONFIGURED' | 'SENDGRID_DELIVERY_FAILED';
+  'EMAIL_NOT_CONFIGURED' | 'EMAIL_DELIVERY_FAILED';
 
 export class EmailDeliveryError extends Error {
   constructor(
@@ -35,6 +41,8 @@ export class EmailDeliveryError extends Error {
     public readonly code: EmailDeliveryErrorCode,
     public readonly providerStatusCode?: number,
     public readonly providerMessage?: string,
+    /** Google's error, when Gmail refused the request. */
+    public readonly providerError?: GoogleApiError,
   ) {
     super(message);
     this.name = 'EmailDeliveryError';
@@ -54,42 +62,14 @@ export interface EmailAuditInfo {
   metadata?: Record<string, unknown>;
 }
 
-interface SendGridErrorLike {
-  code?: unknown;
-  response?: {
-    body?: { errors?: Array<{ message?: unknown; field?: unknown }> };
-  };
-}
-
-function providerFailure(error: unknown): {
-  statusCode?: number;
-  message?: string;
-} {
-  const candidate = error as SendGridErrorLike | null;
-  const statusCode =
-    typeof candidate?.code === 'number' ? candidate.code : undefined;
-  const messages = (candidate?.response?.body?.errors ?? [])
-    .map((item) =>
-      [item.field, item.message]
-        .filter((part) => typeof part === 'string')
-        .join(': '),
-    )
-    .filter(Boolean);
-  return {
-    statusCode,
-    message: messages.length
-      ? messages.join('; ').slice(0, 1_000)
-      : auditErrorMessage(error),
-  };
-}
-
-function headerValue(headers: unknown, name: string): string | undefined {
-  if (!headers || typeof headers !== 'object') return undefined;
-  const value =
-    typeof (headers as { get?: unknown }).get === 'function'
-      ? (headers as { get: (key: string) => unknown }).get(name)
-      : (headers as Record<string, unknown>)[name];
-  return typeof value === 'string' ? value : undefined;
+/**
+ * The teacher an email is from. When they have connected Gmail it is sent from their mailbox;
+ * otherwise from the Codecraft account as "<Teacher> via Codecraft Learning", replying to them.
+ */
+export interface TeacherSender {
+  teacherId: string;
+  name: string;
+  email: string;
 }
 
 export interface StudentRegistrationEmail {
@@ -120,42 +100,39 @@ export interface PasswordResetEmail {
 /** Errors whose audit entry `deliver` has already written. */
 const auditedErrors = new WeakSet<object>();
 
-export type ClassReminderEmail = Omit<
-  ClassReminderTemplateData,
-  'portalUrl'
-> & {
-  recipientEmail: string;
-};
+/** Emails a teacher's parents get: sent from the teacher's Gmail when connected. */
+type FromTeacher = { recipientEmail: string; sender?: TeacherSender };
+export type ClassReminderEmail = Omit<ClassReminderTemplateData, 'portalUrl'> &
+  FromTeacher;
 export type InvoiceReminderEmail = Omit<
   InvoiceReminderTemplateData,
   'portalUrl'
-> & {
-  recipientEmail: string;
-};
+> &
+  FromTeacher;
 export type AssignmentPostedEmail = Omit<
   AssignmentPostedTemplateData,
   'portalUrl'
-> & {
-  recipientEmail: string;
-};
+> &
+  FromTeacher;
 
 interface DeliveryConfig {
-  apiKey: string;
-  fromEmail: string;
   frontendUrl: string;
 }
 
 function deliveryConfig(): DeliveryConfig {
-  const apiKey = process.env.SENDGRID_API_KEY?.trim();
-  const fromEmail = process.env.SENDGRID_FROM_EMAIL?.trim();
   const frontendUrl = process.env.FRONTEND_URL;
-  if (!apiKey || !fromEmail || !frontendUrl) {
+  if (!frontendUrl || !codecraftMailboxConfig()) {
     throw new EmailDeliveryError(
       'Email delivery is not configured.',
-      'SENDGRID_NOT_CONFIGURED',
+      'EMAIL_NOT_CONFIGURED',
     );
   }
-  return { apiKey, fromEmail, frontendUrl };
+  return { frontendUrl };
+}
+
+interface Address {
+  name: string;
+  address: string;
 }
 
 /** Builds an absolute link into the web app, e.g. `/login`. */
@@ -172,12 +149,19 @@ function appLink(
   } catch {
     throw new EmailDeliveryError(
       'The link in this email is not configured.',
-      'SENDGRID_NOT_CONFIGURED',
+      'EMAIL_NOT_CONFIGURED',
     );
   }
 }
 
-export class SendGridEmailService {
+export class EmailService {
+  constructor(
+    private readonly connections: Pick<
+      GmailConnectionService,
+      'teacherMailbox' | 'markNeedsReconnect'
+    > = gmailConnections,
+  ) {}
+
   /** Content for each kind of email lives in `./templates`; this class only addresses and delivers them. */
   async sendPasswordResetEmail(details: PasswordResetEmail): Promise<void> {
     const audit: EmailAuditInfo = {
@@ -195,13 +179,7 @@ export class SendGridEmailService {
         }),
         expiresInMinutes: details.expiresInMinutes,
       });
-      await this.deliver(
-        config,
-        details.recipientEmail,
-        details.recipientName,
-        email,
-        audit,
-      );
+      await this.deliver(email, audit);
     });
   }
 
@@ -228,48 +206,49 @@ export class SendGridEmailService {
         temporaryPassword: details.temporaryPassword,
         loginUrl: appLink(config.frontendUrl, '/login'),
       });
-      await this.deliver(
-        config,
-        details.recipientEmail,
-        details.recipientName,
-        email,
-        audit,
-      );
+      // Carries a one-time password, so it always comes from the Codecraft account.
+      await this.deliver(email, audit);
     });
   }
 
   async sendClassReminderEmail({
     recipientEmail,
+    sender,
     ...data
   }: ClassReminderEmail): Promise<void> {
     await this.sendReminderTemplate(
       'class-reminder',
       recipientEmail,
       data.recipientName,
+      sender,
       (portalUrl) => classReminderTemplate({ ...data, portalUrl }),
     );
   }
 
   async sendInvoiceReminderEmail({
     recipientEmail,
+    sender,
     ...data
   }: InvoiceReminderEmail): Promise<void> {
     await this.sendReminderTemplate(
       'invoice-reminder',
       recipientEmail,
       data.recipientName,
+      sender,
       (portalUrl) => invoiceReminderTemplate({ ...data, portalUrl }),
     );
   }
 
   async sendAssignmentPostedEmail({
     recipientEmail,
+    sender,
     ...data
   }: AssignmentPostedEmail): Promise<void> {
     await this.sendReminderTemplate(
       'assignment-posted',
       recipientEmail,
       data.recipientName,
+      sender,
       (portalUrl) => assignmentPostedTemplate({ ...data, portalUrl }),
     );
   }
@@ -279,18 +258,19 @@ export class SendGridEmailService {
     template: string,
     recipientEmail: string,
     recipientName: string,
+    sender: TeacherSender | undefined,
     render: (portalUrl: string) => RenderedEmail,
   ): Promise<void> {
     const audit: EmailAuditInfo = { template, recipientEmail, recipientName };
     await this.audited(audit, async () => {
       const config = deliveryConfig();
       const email = render(appLink(config.frontendUrl, '/parent'));
-      await this.deliver(config, recipientEmail, recipientName, email, audit);
+      await this.deliver(email, audit, sender);
     });
   }
 
   async sendChildJoinedClassEmail(
-    details: ChildJoinedClassEmail,
+    details: ChildJoinedClassEmail & { sender?: TeacherSender },
   ): Promise<void> {
     const audit: EmailAuditInfo = {
       template: 'child-joined-class',
@@ -312,19 +292,13 @@ export class SendGridEmailService {
           { watch: '1' },
         ),
       });
-      await this.deliver(
-        config,
-        details.recipientEmail,
-        details.recipientName,
-        email,
-        audit,
-      );
+      await this.deliver(email, audit, details.sender);
     });
   }
 
   /**
    * Runs the preparation and delivery of one email, and records a failure that happens before
-   * SendGrid is reached (missing configuration, a bad link). `deliver` records its own outcome.
+   * Gmail is reached (missing configuration, a bad link). `sendVia` records its own outcome.
    */
   protected async audited(
     audit: EmailAuditInfo,
@@ -341,58 +315,118 @@ export class SendGridEmailService {
   }
 
   /**
-   * Hands one rendered email to SendGrid and writes an EMAIL audit entry for the attempt. New
-   * kinds of email should pass `audit` so the entry names their template.
+   * Picks the mailbox and sends. A teacher email goes from the teacher's Gmail when it is connected
+   * and working; otherwise (not connected, token revoked, quota hit, Gmail down) it goes from the
+   * Codecraft account with Reply-To set to the teacher. Every attempt gets its own audit entry.
    */
   private async deliver(
-    config: DeliveryConfig,
-    toEmail: string,
-    toName: string,
     message: RenderedEmail,
-    audit?: EmailAuditInfo,
+    audit: EmailAuditInfo,
+    sender?: TeacherSender,
   ): Promise<void> {
-    const info: EmailAuditInfo = audit ?? {
-      template: 'unspecified',
-      recipientEmail: toEmail,
-      recipientName: toName,
-    };
-    let response: unknown;
+    const codecraft = codecraftMailboxConfig();
+    if (!codecraft) {
+      throw new EmailDeliveryError(
+        'Email delivery is not configured.',
+        'EMAIL_NOT_CONFIGURED',
+      );
+    }
+    let fallbackReason: string | undefined;
+    if (sender) {
+      const mailbox = await this.connections.teacherMailbox(sender.teacherId);
+      if (mailbox.ok) {
+        try {
+          await this.sendVia(
+            'teacher',
+            mailbox.refreshToken,
+            { name: sender.name, address: mailbox.address },
+            undefined,
+            message,
+            audit,
+          );
+          return;
+        } catch (error) {
+          const google =
+            error instanceof EmailDeliveryError
+              ? error.providerError
+              : undefined;
+          // A message Gmail rejects outright (bad address) would fail from any mailbox.
+          if (!google || google.isMessageRejected) throw error;
+          if (google.isAuthFailure) {
+            await this.connections.markNeedsReconnect(sender.teacherId, google);
+          }
+          fallbackReason = google.isAuthFailure
+            ? 'TEACHER_GMAIL_AUTH_FAILED'
+            : 'TEACHER_GMAIL_SEND_FAILED';
+        }
+      } else {
+        fallbackReason = mailbox.reason;
+      }
+    }
+    await this.sendVia(
+      'codecraft',
+      codecraft.refreshToken,
+      {
+        name: sender ? `${sender.name} via ${BRAND_NAME}` : codecraft.fromName,
+        address: codecraft.address,
+      },
+      sender ? { name: sender.name, address: sender.email } : undefined,
+      message,
+      audit,
+      fallbackReason,
+    );
+  }
+
+  /** Builds the MIME message with Nodemailer, sends it through the Gmail API and audits the attempt. */
+  private async sendVia(
+    via: 'teacher' | 'codecraft',
+    refreshToken: string,
+    from: Address,
+    replyTo: Address | undefined,
+    message: RenderedEmail,
+    audit: EmailAuditInfo,
+    fallbackReason?: string,
+  ): Promise<void> {
+    const route = { from: from.address, sentVia: via, fallbackReason };
+    let sent: { id: string; threadId: string };
     try {
-      sgMail.setApiKey(config.apiKey);
-      [response] = await sgMail.send({
-        to: { email: toEmail, name: toName },
-        from: {
-          email: config.fromEmail,
-          name: process.env.SENDGRID_FROM_NAME?.trim() || BRAND_NAME,
-        },
+      const raw = await new MailComposer({
+        from,
+        to: { name: audit.recipientName ?? '', address: audit.recipientEmail },
+        ...(replyTo ? { replyTo } : {}),
         subject: message.subject,
         text: message.text,
         html: message.html,
-      });
+        // Tells mail servers and vacation responders this is an automatic message.
+        headers: { 'Auto-Submitted': 'auto-generated' },
+      })
+        .compile()
+        .build();
+      sent = await sendRawMessage(refreshToken, raw);
     } catch (error) {
-      const failure = providerFailure(error);
+      const google = error instanceof GoogleApiError ? error : undefined;
       const deliveryError = new EmailDeliveryError(
-        'SendGrid could not deliver the email.',
-        'SENDGRID_DELIVERY_FAILED',
-        failure.statusCode,
-        failure.message,
+        'Gmail could not send the email.',
+        'EMAIL_DELIVERY_FAILED',
+        google?.status || undefined,
+        google
+          ? `${google.reason ?? 'error'}: ${google.message}`.slice(0, 1_000)
+          : auditErrorMessage(error),
+        google,
       );
       auditedErrors.add(deliveryError);
-      await this.recordEmail(info, {
+      await this.recordEmail(audit, {
+        ...route,
         error: deliveryError,
-        from: config.fromEmail,
         subjectLine: message.subject,
       });
       throw deliveryError;
     }
-    const sent = response as
-      { statusCode?: unknown; headers?: unknown } | undefined;
-    await this.recordEmail(info, {
-      from: config.fromEmail,
+    await this.recordEmail(audit, {
+      ...route,
       subjectLine: message.subject,
-      messageId: headerValue(sent?.headers, 'x-message-id'),
-      providerStatusCode:
-        typeof sent?.statusCode === 'number' ? sent.statusCode : undefined,
+      messageId: sent.id,
+      threadId: sent.threadId,
     });
   }
 
@@ -401,9 +435,11 @@ export class SendGridEmailService {
     result: {
       error?: unknown;
       from?: string;
+      sentVia?: 'teacher' | 'codecraft';
+      fallbackReason?: string;
       subjectLine?: string;
       messageId?: string;
-      providerStatusCode?: number;
+      threadId?: string;
     },
   ): Promise<void> {
     const error = result.error;
@@ -416,19 +452,20 @@ export class SendGridEmailService {
       entity: info.subject?.entity ?? 'Email',
       entityId: info.subject?.id ?? result.messageId,
       email: {
-        provider: 'sendgrid',
+        provider: 'gmail',
         template: info.template,
         to: info.recipientEmail,
         ...(info.recipientName ? { toName: info.recipientName } : {}),
         ...(result.from ? { from: result.from } : {}),
+        ...(result.sentVia ? { sentVia: result.sentVia } : {}),
+        ...(result.fallbackReason
+          ? { fallbackReason: result.fallbackReason }
+          : {}),
         ...(result.subjectLine ? { subject: result.subjectLine } : {}),
         ...(result.messageId ? { messageId: result.messageId } : {}),
-        ...(result.providerStatusCode !== undefined ||
-        deliveryError?.providerStatusCode !== undefined
-          ? {
-              providerStatusCode:
-                result.providerStatusCode ?? deliveryError?.providerStatusCode,
-            }
+        ...(result.threadId ? { threadId: result.threadId } : {}),
+        ...(deliveryError?.providerStatusCode !== undefined
+          ? { providerStatusCode: deliveryError.providerStatusCode }
           : {}),
         ...(info.metadata
           ? {

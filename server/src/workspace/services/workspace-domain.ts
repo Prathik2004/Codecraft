@@ -27,12 +27,12 @@ import {
 } from '../../db/models';
 import { ClassSessionStatus } from '../schemas/class-session.schema';
 import { S3Storage } from '../../storage/s3-storage';
-import { SendGridEmailService } from '../../email/sendgrid-email.service';
+import { EmailService } from '../../email/email.service';
 import type { Id, QuerySession, DateRange } from './workspace-time';
 
 /**
  * Shared state and guards for every workspace domain service: model handles,
- * the S3/SendGrid clients, transactions, id/date parsing and ownership checks.
+ * the S3 and email clients, transactions, id/date parsing and ownership checks.
  */
 export abstract class WorkspaceDomain {
   protected readonly users = UserModel;
@@ -57,7 +57,7 @@ export abstract class WorkspaceDomain {
   constructor(
     protected readonly connection: Connection,
     protected readonly storage: S3Storage,
-    protected readonly email: SendGridEmailService,
+    protected readonly email: EmailService,
   ) {}
 
   protected objectId(value: string, field = 'id'): Id {

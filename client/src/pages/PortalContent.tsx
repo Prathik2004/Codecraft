@@ -8,14 +8,16 @@ export function PortalContent({
   accessToken,
   childId,
   user,
+  gmailResult,
 }: {
   role: 'TEACHER' | 'PARENT'
   section: string
   accessToken: string | null
   childId: string
   user: AuthUser
+  gmailResult?: string | null
 }) {
   return role === 'TEACHER'
-    ? <TeacherPortalContent section={section} accessToken={accessToken} user={user} />
+    ? <TeacherPortalContent section={section} accessToken={accessToken} user={user} gmailResult={gmailResult} />
     : <ParentPortalContent section={section} accessToken={accessToken} childId={childId} />
 }

@@ -9,16 +9,18 @@ import {
   CreditCard,
   House,
   LogOut,
+  Settings,
   UsersRound,
   Clock3, GraduationCap } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import type { AuthUser } from '../auth/auth-context'
 import { useAuth } from '../auth/use-auth'
 import { getErrorMessage } from '../lib/api-error'
 import { useGetParentChildrenQuery, type ChildOption } from '../store/api'
 import { PortalContent } from './PortalContent'
+import { GmailReconnectBanner } from './teacher/TeacherSettings'
 
 type PortalLink = {
   id: string
@@ -38,6 +40,7 @@ const teacherLinks: PortalLink[] = [
   { id: 'payments', label: 'Payments', icon: CreditCard },
   { id: 'review', label: 'Review work', icon: ClipboardCheck },
   { id: 'students', label: 'Students', icon: UsersRound },
+  { id: 'settings', label: 'Settings', icon: Settings },
 ]
 
 const parentLinks: PortalLink[] = [
@@ -63,7 +66,12 @@ export function PortalLayout({
   const { accessToken } = useAuth()
   const navigate = useNavigate()
   const [logoutError, setLogoutError] = useState<string | null>(null)
-  const [activeId, setActiveId] = useState(role === 'TEACHER' ? 'overview' : 'home')
+  const [searchParams, setSearchParams] = useSearchParams()
+  // Google's consent screen sends the teacher back to /teacher?gmail=<result>.
+  const [gmailResult] = useState(() => searchParams.get('gmail'))
+  const [activeId, setActiveId] = useState(
+    role === 'TEACHER' ? (gmailResult ? 'settings' : 'overview') : 'home',
+  )
   const [selectedChildId, setSelectedChildId] = useState('')
   const teacher = role === 'TEACHER'
   const links = teacher ? teacherLinks : parentLinks
@@ -72,6 +80,13 @@ export function PortalLayout({
   const childrenQuery = useGetParentChildrenQuery(undefined, {
     skip: teacher || !accessToken,
   })
+
+  useEffect(() => {
+    if (!searchParams.has('gmail')) return
+    const next = new URLSearchParams(searchParams)
+    next.delete('gmail')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams])
 
   const selectedChildExists = childrenQuery.data?.some(
     (child) => childId(child) === selectedChildId,
@@ -116,6 +131,9 @@ export function PortalLayout({
         <div className="reference-portal-content">
           <h1>{activeLink.id === homeId ? `Welcome back, ${firstName(user.name)}` : activeLink.label}</h1>
           {logoutError && <p className="reference-request-error" role="alert">{logoutError}</p>}
+          {teacher && activeId !== 'settings' && (
+            <GmailReconnectBanner accessToken={accessToken} onOpenSettings={() => setActiveId('settings')} />
+          )}
           {!teacher && childrenQuery.data && childrenQuery.data.length > 0 && (
             <label className="portal-child-switcher">
               Learner
@@ -145,6 +163,7 @@ export function PortalLayout({
             accessToken={accessToken}
             childId={activeChildId}
             user={user}
+            gmailResult={activeId === 'settings' ? gmailResult : null}
           />
         </div>
       </main>

@@ -23,10 +23,14 @@ describe('audit redaction', () => {
     ).toEqual({ email: 'a@example.com', nested: { keep: 1 } });
   });
 
-  it('removes bearer tokens and SendGrid keys from error text', () => {
+  it('removes bearer tokens and Google OAuth tokens from error text', () => {
     expect(
-      auditErrorMessage(new Error('Bearer abc.def failed with SG.aaa.bbb')),
-    ).toBe('Bearer [redacted] failed with [redacted]');
+      auditErrorMessage(
+        new Error(
+          'Bearer abc.def failed with ya29.a0AfH6SM-x_y and 1//0gAbCdEfGhIjKlMnOpQrStUv',
+        ),
+      ),
+    ).toBe('Bearer [redacted] failed with [redacted] and [redacted]');
   });
 });
 

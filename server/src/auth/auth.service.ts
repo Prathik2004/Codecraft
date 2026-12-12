@@ -22,7 +22,7 @@ import {
 import { TeacherModel, UserModel } from '../db/models';
 import { UserRole } from '../users/schemas/user.schema';
 import { durationToMilliseconds } from '../config/environment';
-import { SendGridEmailService } from '../email/sendgrid-email.service';
+import { EmailService } from '../email/email.service';
 import { LoginDto } from './dto/login.dto';
 import { TeacherRegistrationDto } from './dto/teacher-registration.dto';
 import {
@@ -50,9 +50,9 @@ export const PASSWORD_RESET_TTL_MINUTES = 15;
 export class AuthService {
   constructor(
     private readonly emailService: Pick<
-      SendGridEmailService,
+      EmailService,
       'sendPasswordResetEmail'
-    > = new SendGridEmailService(),
+    > = new EmailService(),
   ) {}
 
   private readonly users = UserModel;

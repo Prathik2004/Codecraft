@@ -103,11 +103,20 @@ Socket.IO on this API handles signaling (`src/live/`). Attendance is suggested f
 was in the room. For deployment (nginx WebSocket settings, `VITE_LIVE_URL` on Vercel, and the optional
 self-hosted coturn TURN relay), see [docs/live-classes.md](docs/live-classes.md).
 
+## Email (Gmail)
+
+All email goes through Gmail: Nodemailer builds each message and the Gmail API sends it.
+System emails (enrollment, password reset) come from the shared Codecraft Gmail account set in
+`CODECRAFT_GMAIL_ADDRESS` / `CODECRAFT_GMAIL_REFRESH_TOKEN`. Class, homework and fee emails to
+parents come from the teacher's own Gmail once they click **Connect Gmail** in Settings (only
+the Google account matching their Codecraft login is accepted), and otherwise from the Codecraft
+account with Reply-To set to the teacher. Bounces are recorded through Gmail push notifications.
+Setup, environment variables and a full testing walkthrough are in
+[docs/gmail-email.md](docs/gmail-email.md).
+
 ## Student onboarding email
 
-Set `SENDGRID_API_KEY` and `SENDGRID_FROM_EMAIL` in `server/.env`; the sender
-address must be verified in SendGrid. `SENDGRID_FROM_NAME` is optional and
-defaults to `CodeCraft`. When a teacher creates a new parent login, the one-time
+When a teacher creates a new parent login, the one-time
 password and sign-in link are emailed to the parent email address. Adding a
 learner to an established parent account sends a notification without changing
 that account's password. If the parent has not yet changed their initial
@@ -132,9 +141,11 @@ agent. Entries come in four categories:
 - `HTTP`: one entry per API request, reads included (`/health` is skipped):
   method, path, matched route, status code, duration, redacted query and body,
   uploaded file names/sizes, and the error code and message on failure.
-- `EMAIL`: one entry per email attempt: template, recipient, sender, subject,
-  SendGrid status code and `X-Message-Id`, non-secret details (such as the
-  learner's name), and the provider's reason on failure. New email types get
+- `EMAIL`: one entry per email attempt (`EMAIL_SEND`): template, recipient, sending
+  Gmail address, whether it went from the teacher's Gmail or the Codecraft account (and
+  why, if it fell back), subject, Gmail message and thread ids, non-secret details (such
+  as the learner's name), and Gmail's reason on failure. Bounces add an `EMAIL_BOUNCE`
+  entry pointing at the original message. New email types get
   this automatically by going through `deliver`; pass an `EmailAuditInfo` to
   name their template.
 
@@ -143,6 +154,8 @@ agent. Entries come in four categories:
   email as typed for failed attempts), outcome and a reason on failure such as
   `WRONG_PASSWORD`, `UNKNOWN_EMAIL`, `ACCOUNT_INACTIVE`,
   `EMAIL_ALREADY_REGISTERED`, `TOKEN_REVOKED` or `INVALID_OR_EXPIRED_LINK`.
+  Gmail connections add `GMAIL_CONNECT` (with `ACCOUNT_MISMATCH` and similar reasons on
+  failure), `GMAIL_DISCONNECT` and `GMAIL_RECONNECT_REQUIRED`.
 
 All entries of one request share its `requestId`, which is also returned in the
 `x-request-id` response header. Passwords, tokens, hashes, API keys, cookies and

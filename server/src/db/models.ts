@@ -78,8 +78,14 @@ import {
   ReminderLog,
   ReminderLogSchema,
 } from '../reminders/reminder-log.schema';
+import {
+  GmailMailbox,
+  GmailMailboxSchema,
+} from '../email/gmail/gmail-mailbox.schema';
 
-const UNAUDITED_MODELS = new Set(['AuditLog']);
+// GmailMailbox moves its push cursor on every notification; connect and disconnect are audited
+// explicitly instead (see gmail-connection.service.ts).
+const UNAUDITED_MODELS = new Set(['AuditLog', 'GmailMailbox']);
 
 /**
  * Compiles a model. Every model except the audit log itself gets the audit plugin here, so each
@@ -170,4 +176,8 @@ export const LiveTranscriptLineModel = getModel<LiveTranscriptLine>(
 export const LiveWhiteboardSnapshotModel = getModel<LiveWhiteboardSnapshot>(
   'LiveWhiteboardSnapshot',
   LiveWhiteboardSnapshotSchema,
+);
+export const GmailMailboxModel = getModel<GmailMailbox>(
+  'GmailMailbox',
+  GmailMailboxSchema,
 );

@@ -13,6 +13,8 @@ import { recordAuditEntry } from './audit-writer';
 
 /** Paths that are polled by infrastructure and would only add noise. */
 const UNAUDITED_PATHS = new Set(['/health']);
+/** Paths whose query string carries one-time credentials (the Google OAuth code and state). */
+const QUERY_REDACTED_PATHS = new Set(['/api/v1/gmail/oauth/callback']);
 
 /** Set by the error handler so the request's audit entry can say why it failed. */
 export const AUDIT_ERROR_LOCAL = 'auditError';
@@ -58,7 +60,9 @@ function recordRequest(
   const reportedError = response.locals[AUDIT_ERROR_LOCAL] as
     AuditError | undefined;
   const actorId = context.actorId ?? request.user?.id ?? null;
-  const query = sanitizeForAudit(request.query);
+  const query = QUERY_REDACTED_PATHS.has(request.path)
+    ? undefined
+    : sanitizeForAudit(request.query);
   const body = sanitizeForAudit(request.body);
 
   void auditContext.run(context, () =>

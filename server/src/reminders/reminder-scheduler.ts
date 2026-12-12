@@ -5,7 +5,7 @@ export interface ReminderScheduler {
 }
 
 /**
- * Runs {@link ReminderService.runDueReminders} on a fixed interval (default every 15 minutes).
+ * Runs {@link ReminderService.runDueReminders} on a fixed interval (default every 5 minutes, so class reminders land 55-60 minutes ahead).
  * Set `REMINDERS_ENABLED=false` to turn it off, or `REMINDER_INTERVAL_MINUTES` to change the pace.
  * Runs never overlap, and the reminder log keeps several servers from sending the same email.
  */
@@ -18,13 +18,18 @@ export function startReminderScheduler(
     console.info('Email reminders are turned off (REMINDERS_ENABLED=false)');
     return { stop: () => undefined };
   }
-  if (!environment.SENDGRID_API_KEY || !environment.SENDGRID_FROM_EMAIL) {
-    console.info('Email reminders are off because SendGrid is not configured');
+  if (
+    !environment.CODECRAFT_GMAIL_ADDRESS ||
+    !environment.CODECRAFT_GMAIL_REFRESH_TOKEN
+  ) {
+    console.info(
+      'Email reminders are off because the Codecraft Gmail account is not configured',
+    );
     return { stop: () => undefined };
   }
-  const minutes = Number(environment.REMINDER_INTERVAL_MINUTES ?? 15);
+  const minutes = Number(environment.REMINDER_INTERVAL_MINUTES ?? 5);
   const intervalMs =
-    (Number.isFinite(minutes) && minutes >= 1 ? minutes : 15) * 60_000;
+    (Number.isFinite(minutes) && minutes >= 1 ? minutes : 5) * 60_000;
 
   let running = false;
   const tick = async () => {

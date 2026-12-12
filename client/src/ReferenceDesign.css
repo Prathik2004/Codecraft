@@ -977,3 +977,7 @@
 .portal-modal-form .quiz-add { width: fit-content; min-height: 36px; padding: 7px 12px; gap: 6px; font-size: 12.5px; }
 .quiz-summary { margin: 0; color: var(--ref-muted); font-size: 12.5px; }
 .portal-session-hint { margin: 0; color: var(--ref-subtle); font-size: 13px; }
+
+/* Gmail reconnect banner (teacher portal) */
+.portal-gmail-banner { display: grid; gap: 10px; margin: 0 0 16px; padding: 14px 16px; border: 1px solid rgba(255, 123, 114, .45); border-radius: 8px; background: rgba(255, 123, 114, .08); }
+.portal-gmail-banner p { margin: 0; font-size: 13px; line-height: 1.6; }

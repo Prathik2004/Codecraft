@@ -28,6 +28,16 @@ export interface TeacherProfile {
   onboardingCompleted: boolean
 }
 
+export interface GmailStatus {
+  /** False when the server has no Google OAuth client configured. */
+  available: boolean
+  status: 'NOT_CONNECTED' | 'ACTIVE' | 'NEEDS_RECONNECT'
+  address?: string
+  connectedAt?: string
+  bounceTracking: boolean
+  lastError?: string
+}
+
 export type LiveRole = 'TEACHER' | 'STUDENT' | 'OBSERVER'
 
 export interface LiveIceServer {
@@ -233,7 +243,7 @@ export const api = createApi({
   baseQuery,
   // `Portal` is everything behind the sign-in (teacher and parent data). Any change a user
   // makes refreshes what is on screen. `Children` is the parent's learner list.
-  tagTypes: ['Portal', 'Children'],
+  tagTypes: ['Portal', 'Children', 'Gmail'],
   endpoints: (build) => {
     const portalMutation = <Arg, Result = unknown>(
       request: (arg: Arg) => FetchArgs,
@@ -330,6 +340,19 @@ export const api = createApi({
       getReviewWork: build.query<unknown[], void>({
         query: () => '/teacher/review-work',
         providesTags: ['Portal'],
+      }),
+
+      // ---- Teacher: Gmail sending
+      getGmailStatus: build.query<GmailStatus, void>({
+        query: () => '/gmail/status',
+        providesTags: ['Gmail'],
+      }),
+      connectGmail: build.mutation<{ url: string }, void>({
+        query: () => ({ url: '/gmail/connect', method: 'POST', body: {} }),
+      }),
+      disconnectGmail: build.mutation<{ success: boolean }, void>({
+        query: () => ({ url: '/gmail/connection', method: 'DELETE' }),
+        invalidatesTags: ['Gmail'],
       }),
 
       // ---- Teacher: changing things
@@ -646,6 +669,9 @@ export const {
   useGetTeacherPaymentsQuery,
   useGetReviewWorkQuery,
   useUpdateTeacherProfileMutation,
+  useGetGmailStatusQuery,
+  useConnectGmailMutation,
+  useDisconnectGmailMutation,
   useCompleteOnboardingMutation,
   useAddAvailabilityMutation,
   useRemoveAvailabilityMutation,
