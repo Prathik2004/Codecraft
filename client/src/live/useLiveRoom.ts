@@ -82,6 +82,9 @@ export function useLiveRoom({ classId, localStream, fallbackIceServers, observe 
   const store = useStore<AuthRoot>()
   const dispatch = useDispatch<AppDispatch>()
   const [status, setStatus] = useState<RoomStatus>('idle')
+  // How many times the first connection to the class server failed (shown as a hint after a few).
+  const [connectFailures, setConnectFailures] = useState(0)
+  const everJoined = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [self, setSelf] = useState<Participant | null>(null)
   const [peers, setPeers] = useState<RemotePeer[]>([])
@@ -365,7 +368,10 @@ export function useLiveRoom({ classId, localStream, fallbackIceServers, observe 
       path: '/socket.io',
       // Read the token on every (re)connect, so a renewed token is used after a network drop.
       auth: (callback) => callback({ token: store.getState().auth.accessToken }),
-      transports: ['websocket', 'polling'],
+      // Start with plain HTTP requests and upgrade to a WebSocket when the path allows it. Starting
+      // with a WebSocket alone never connected behind a proxy without WebSocket support.
+      transports: ['polling', 'websocket'],
+      tryAllTransports: true,
       reconnectionDelayMax: 5_000,
     })
     socketRef.current = socket
@@ -389,6 +395,8 @@ export function useLiveRoom({ classId, localStream, fallbackIceServers, observe 
         setPresented(response.presented ?? { lessonId: null, resourceId: null })
         if (response.notes !== undefined) setInitialNotes(response.notes)
         createSharedCode(response.code ? new Uint8Array(response.code) : null, response.self.name)
+        everJoined.current = true
+        setConnectFailures(0)
         setStatus('joined')
         if (!observe) socket.emit('media-state', mediaState.current)
         for (const peer of response.peers ?? []) {
@@ -422,6 +430,12 @@ export function useLiveRoom({ classId, localStream, fallbackIceServers, observe 
       if (cause.message === 'unauthorized') {
         setStatus('error')
         setError('Your session has expired. Sign in again to join the class.')
+        return
+      }
+      console.warn('Live class: could not reach the class server', cause.message)
+      // Before the first join, keep saying "connecting" (with a hint) rather than "reconnecting".
+      if (!everJoined.current) {
+        setConnectFailures((count) => count + 1)
         return
       }
       setStatus('reconnecting')
@@ -608,6 +622,7 @@ export function useLiveRoom({ classId, localStream, fallbackIceServers, observe 
 
   return {
     status,
+    connectFailures,
     error,
     self,
     peers,
