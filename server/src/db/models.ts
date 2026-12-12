@@ -54,6 +54,10 @@ import {
 import { useUuidIds } from '../common/uuid';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { Teacher, TeacherSchema } from '../teachers/schemas/teacher.schema';
+import {
+  ReminderLog,
+  ReminderLogSchema,
+} from '../reminders/reminder-log.schema';
 
 const UNAUDITED_MODELS = new Set(['AuditLog']);
 
@@ -123,3 +127,7 @@ export const AnnouncementModel = getModel<Announcement>(
 );
 export const AuditLogModel = getModel<AuditLog>('AuditLog', AuditLogSchema);
 export const EnquiryModel = getModel<Enquiry>('Enquiry', EnquirySchema);
+export const ReminderLogModel = getModel<ReminderLog>(
+  'ReminderLog',
+  ReminderLogSchema,
+);

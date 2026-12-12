@@ -12,6 +12,18 @@ import {
   sanitizeForAudit,
 } from '../common/audit/audit-redact';
 import { recordAuditEntry } from '../common/audit/audit-writer';
+import {
+  classReminderTemplate,
+  type ClassReminderTemplateData,
+} from './templates/class-reminder.template';
+import {
+  invoiceReminderTemplate,
+  type InvoiceReminderTemplateData,
+} from './templates/invoice-reminder.template';
+import {
+  assignmentPostedTemplate,
+  type AssignmentPostedTemplateData,
+} from './templates/assignment-posted.template';
 
 export type EmailDeliveryErrorCode =
   'SENDGRID_NOT_CONFIGURED' | 'SENDGRID_DELIVERY_FAILED';
@@ -96,6 +108,25 @@ export interface PasswordResetEmail {
 
 /** Errors whose audit entry `deliver` has already written. */
 const auditedErrors = new WeakSet<object>();
+
+export type ClassReminderEmail = Omit<
+  ClassReminderTemplateData,
+  'portalUrl'
+> & {
+  recipientEmail: string;
+};
+export type InvoiceReminderEmail = Omit<
+  InvoiceReminderTemplateData,
+  'portalUrl'
+> & {
+  recipientEmail: string;
+};
+export type AssignmentPostedEmail = Omit<
+  AssignmentPostedTemplateData,
+  'portalUrl'
+> & {
+  recipientEmail: string;
+};
 
 interface DeliveryConfig {
   apiKey: string;
@@ -193,6 +224,57 @@ export class SendGridEmailService {
         email,
         audit,
       );
+    });
+  }
+
+  async sendClassReminderEmail({
+    recipientEmail,
+    ...data
+  }: ClassReminderEmail): Promise<void> {
+    await this.sendReminderTemplate(
+      'class-reminder',
+      recipientEmail,
+      data.recipientName,
+      (portalUrl) => classReminderTemplate({ ...data, portalUrl }),
+    );
+  }
+
+  async sendInvoiceReminderEmail({
+    recipientEmail,
+    ...data
+  }: InvoiceReminderEmail): Promise<void> {
+    await this.sendReminderTemplate(
+      'invoice-reminder',
+      recipientEmail,
+      data.recipientName,
+      (portalUrl) => invoiceReminderTemplate({ ...data, portalUrl }),
+    );
+  }
+
+  async sendAssignmentPostedEmail({
+    recipientEmail,
+    ...data
+  }: AssignmentPostedEmail): Promise<void> {
+    await this.sendReminderTemplate(
+      'assignment-posted',
+      recipientEmail,
+      data.recipientName,
+      (portalUrl) => assignmentPostedTemplate({ ...data, portalUrl }),
+    );
+  }
+
+  /** Sends a parent-portal notice and records it like every other email. */
+  private async sendReminderTemplate(
+    template: string,
+    recipientEmail: string,
+    recipientName: string,
+    render: (portalUrl: string) => RenderedEmail,
+  ): Promise<void> {
+    const audit: EmailAuditInfo = { template, recipientEmail, recipientName };
+    await this.audited(audit, async () => {
+      const config = deliveryConfig();
+      const email = render(appLink(config.frontendUrl, '/parent'));
+      await this.deliver(config, recipientEmail, recipientName, email, audit);
     });
   }
 

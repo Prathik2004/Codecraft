@@ -15,6 +15,7 @@ import { auditRouter } from './common/audit/audit.routes';
 import { toApiErrorResponse } from './common/error-response';
 import { validateEnvironment } from './config/environment';
 import { enquiryRouter } from './enquiries/enquiries.routes';
+import { startReminderScheduler } from './reminders/reminder-scheduler';
 import { workspaceRouter } from './workspace/workspace.routes';
 
 async function bootstrap() {
@@ -96,7 +97,9 @@ async function bootstrap() {
   const server = app.listen(port, () => {
     console.info(`Tutoring API listening on port ${port}`);
   });
+  const reminders = startReminderScheduler();
   const shutdown = async () => {
+    reminders.stop();
     server.close();
     await mongoose.disconnect();
   };

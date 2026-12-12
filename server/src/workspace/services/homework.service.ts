@@ -6,10 +6,13 @@ import {
 import type { AuthenticatedUser } from '../../auth/interfaces/jwt-payload.interface';
 import type { UpdateAssignmentDto } from '../dto/workspace.dto';
 import { SubmissionStatus } from '../schemas/assignment-submission.schema';
+import { ReminderService } from '../../reminders/reminder.service';
 import { WorkspaceDomain } from './workspace-domain';
 
 /** Assignments, homework submissions and teacher review. */
 export class HomeworkService extends WorkspaceDomain {
+  private readonly reminders = new ReminderService(this.email);
+
   async createAssignment(
     user: AuthenticatedUser,
     input: {
@@ -56,7 +59,7 @@ export class HomeworkService extends WorkspaceDomain {
         );
       }
     }
-    return this.assignments.create({
+    const assignment = await this.assignments.create({
       teacherId,
       courseId,
       lessonId,
@@ -67,6 +70,13 @@ export class HomeworkService extends WorkspaceDomain {
       maxScore: input.maxScore ?? 100,
       dueAt: input.dueAt ? this.date(input.dueAt, 'dueAt') : undefined,
     });
+    // Email parents in the background; a failed email never fails the request.
+    this.reminders
+      .notifyAssignmentPosted(assignment._id)
+      .catch((error: unknown) =>
+        console.error('New homework email failed', error),
+      );
+    return assignment;
   }
 
   async listTeacherAssignments(user: AuthenticatedUser, limit = 100) {
