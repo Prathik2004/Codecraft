@@ -374,8 +374,9 @@ export function useLiveRoom({ classId, localStream, fallbackIceServers, observe 
 
     const socket = io(liveSocketUrl, {
       path: '/socket.io',
-      // Ask for "/socket.io?…" so the request looks the same before and after Vercel's rewrite.
-      addTrailingSlash: false,
+      // Socket.IO's usual "/socket.io/?…" (with the slash): nginx's `location /socket.io/` answers
+      // "/socket.io?…" with a 301 redirect, which the polling transport can't follow. The server
+      // accepts both forms.
       // Read the token on every (re)connect, so a renewed token is used after a network drop.
       auth: (callback) => callback({ token: store.getState().auth.accessToken }),
       // Start with plain HTTP requests and upgrade to a WebSocket when the path allows it. Starting
