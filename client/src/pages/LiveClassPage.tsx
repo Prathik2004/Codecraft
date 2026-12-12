@@ -13,6 +13,7 @@ import {
   PhoneOff,
   Send,
   Signal,
+  SwitchCamera,
   Video,
   VideoOff,
 } from 'lucide-react'
@@ -63,14 +64,16 @@ function formatDateTime(value: string) {
   })
 }
 
-function StreamVideo({ stream, muted, mirrored, label }: { stream: MediaStream | null; muted?: boolean; mirrored?: boolean; label: string }) {
+function StreamVideo({ stream, muted, mirrored, label, version = 0 }: { stream: MediaStream | null; muted?: boolean; mirrored?: boolean; label: string; version?: number }) {
   const ref = useRef<HTMLVideoElement>(null)
   useEffect(() => {
     const video = ref.current
     if (!video) return
+    // A new version means a track inside the same stream was swapped (camera flipped): reattach it.
+    if (video.srcObject === stream && version > 0) video.srcObject = null
     if (video.srcObject !== stream) video.srcObject = stream
     if (stream) void video.play().catch(() => undefined)
-  }, [stream])
+  }, [stream, version])
   return (
     <video
       ref={ref}
@@ -132,11 +135,48 @@ function PersonTile({ peer, fallbackName, isTeacherView, compact }: { peer: Remo
   )
 }
 
-/** Asks for the camera and microphone, falling back to just one of them when the other is missing. */
+type Facing = 'user' | 'environment'
+const CAMERA_QUALITY = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } }
+
+/** Which way a camera points. Laptop webcams don't say, and they face the person. */
+function facingOf(track: MediaStreamTrack | undefined): Facing {
+  return track?.getSettings().facingMode === 'environment' ? 'environment' : 'user'
+}
+
+/**
+ * Opens the other camera on a phone or tablet. The old camera is stopped first, because many phones
+ * can't run both at once. Falls back to "any other camera" by device id, then to the old side.
+ */
+async function openOtherCamera(current: MediaStreamTrack | undefined): Promise<MediaStreamTrack | null> {
+  const next: Facing = facingOf(current) === 'user' ? 'environment' : 'user'
+  const currentDeviceId = current?.getSettings().deviceId
+  current?.stop()
+  const attempts: MediaTrackConstraints[] = [
+    { ...CAMERA_QUALITY, facingMode: { exact: next } },
+  ]
+  const cameras = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === 'videoinput')
+  const other = cameras.find((device) => device.deviceId && device.deviceId !== currentDeviceId)
+  if (other) attempts.push({ ...CAMERA_QUALITY, deviceId: { exact: other.deviceId } })
+  attempts.push({ ...CAMERA_QUALITY, facingMode: next === 'user' ? 'environment' : 'user' })
+  for (const video of attempts) {
+    try {
+      const track = (await navigator.mediaDevices.getUserMedia({ video })).getVideoTracks()[0]
+      if (track) return track
+    } catch {
+      // Try the next way of asking for a camera.
+    }
+  }
+  return null
+}
+
+/**
+ * Asks for the camera and microphone, falling back to just one of them when the other is missing.
+ * Phones open the front camera, like any video call app.
+ */
 async function openLocalMedia(): Promise<{ stream: MediaStream | null; error: MediaError }> {
   if (!navigator.mediaDevices?.getUserMedia) return { stream: null, error: 'unsupported' }
   const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-  const video = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } }
+  const video = { ...CAMERA_QUALITY, facingMode: { ideal: 'user' } }
   try {
     return { stream: await navigator.mediaDevices.getUserMedia({ audio, video }), error: null }
   } catch (cause) {
@@ -191,6 +231,11 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
   const [mediaLoading, setMediaLoading] = useState(!observe)
   const [micOn, setMicOn] = useState(true)
   const [cameraOn, setCameraOn] = useState(true)
+  // Your own front camera is shown mirrored, like a mirror; the back camera and what others see never are.
+  const [facing, setFacing] = useState<Facing>('user')
+  const [canFlip, setCanFlip] = useState(false)
+  const [flipping, setFlipping] = useState(false)
+  const [cameraVersion, setCameraVersion] = useState(0)
   const [screenTrack, setScreenTrack] = useState<MediaStreamTrack | null>(null)
   const [panel, setPanel] = useState<SidePanel>(() => (window.matchMedia('(min-width: 861px)').matches ? 'chat' : null))
   const [stage, setStage] = useState<StageView>('video')
@@ -222,7 +267,17 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
       setMediaError(error)
       setCameraOn(Boolean(stream?.getVideoTracks().length))
       setMicOn(Boolean(stream?.getAudioTracks().length))
+      setFacing(facingOf(stream?.getVideoTracks()[0]))
       setMediaLoading(false)
+      // Offer "flip camera" only where there is more than one camera (phones, tablets).
+      if (stream?.getVideoTracks().length) {
+        void navigator.mediaDevices
+          .enumerateDevices()
+          .then((devices) => {
+            if (active) setCanFlip(devices.filter((device) => device.kind === 'videoinput').length > 1)
+          })
+          .catch(() => undefined)
+      }
     })
     return () => {
       active = false
@@ -284,6 +339,33 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
     setCameraOn(next)
   }
 
+  const flipCamera = async () => {
+    if (!localStream || flipping) return
+    setFlipping(true)
+    const old = localStream.getVideoTracks()[0]
+    const track = await openOtherCamera(old)
+    if (old) localStream.removeTrack(old)
+    if (track) {
+      track.enabled = cameraOn
+      localStream.addTrack(track)
+      setFacing(facingOf(track))
+      if (!screenTrack) await setOutgoingVideo(track)
+    } else {
+      setToast({ text: 'The other camera couldn’t be opened.' })
+      if (!screenTrack) await setOutgoingVideo(null)
+      setCameraOn(false)
+    }
+    setCameraVersion((version) => version + 1)
+    setFlipping(false)
+  }
+
+  const flipButton = (size: number) =>
+    canFlip && localStream?.getVideoTracks().length ? (
+      <button type="button" className="live-round" onClick={() => void flipCamera()} disabled={flipping} aria-label="Switch between front and back camera" title="Switch camera">
+        <SwitchCamera size={size} />
+      </button>
+    ) : null
+
   const stopScreenShare = useCallback(async () => {
     screenTrack?.stop()
     setScreenTrack(null)
@@ -324,7 +406,9 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
     if (!localStream) return null
     const video = screenTrack ?? localStream.getVideoTracks()[0]
     return new MediaStream([...(video ? [video] : []), ...localStream.getAudioTracks()])
-  }, [localStream, screenTrack])
+    // cameraVersion: the camera track changes when the camera is flipped.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [localStream, screenTrack, cameraVersion])
   useEffect(() => {
     recordingStreams.current = [
       ...room.peers.map((remote) => remote.stream).filter((stream): stream is MediaStream => Boolean(stream)),
@@ -470,7 +554,7 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
             {observe ? (
               <div className="live-lobby-watch"><Eye size={32} aria-hidden="true" /><p>You’ll watch quietly: your camera and microphone stay off.</p></div>
             ) : localStream && cameraOn ? (
-              <StreamVideo stream={localStream} muted mirrored label="Your camera preview" />
+              <StreamVideo stream={localStream} muted mirrored={facing === 'user'} version={cameraVersion} label="Your camera preview" />
             ) : (
               <div className="live-avatar" aria-hidden="true">{mediaLoading ? '…' : 'You'}</div>
             )}
@@ -482,6 +566,7 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
                 <button type="button" className={`live-round${cameraOn ? '' : ' is-off'}`} onClick={toggleCamera} disabled={!localStream?.getVideoTracks().length} aria-label={cameraOn ? 'Turn camera off' : 'Turn camera on'} title={cameraOn ? 'Turn camera off' : 'Turn camera on'}>
                   {cameraOn ? <Video size={18} /> : <VideoOff size={18} />}
                 </button>
+                {flipButton(18)}
               </div>
             )}
           </div>
@@ -536,7 +621,7 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
   const ownTile = (
     <div className="live-tile live-tile-own">
       {ownVideoStream && (cameraOn || screenTrack) ? (
-        <StreamVideo stream={ownVideoStream} muted mirrored={!screenTrack} label="Your video" />
+        <StreamVideo stream={ownVideoStream} muted mirrored={!screenTrack && facing === 'user'} version={cameraVersion} label="Your video" />
       ) : (
         <div className="live-avatar" aria-hidden="true">You</div>
       )}
@@ -655,6 +740,7 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
             <button type="button" className={`live-round${cameraOn ? '' : ' is-off'}`} onClick={toggleCamera} disabled={!localStream?.getVideoTracks().length} aria-label={cameraOn ? 'Turn camera off' : 'Turn camera on'} title={cameraOn ? 'Turn camera off' : 'Turn camera on'}>
               {cameraOn ? <Video size={20} /> : <VideoOff size={20} />}
             </button>
+            {flipButton(20)}
             {typeof navigator.mediaDevices?.getDisplayMedia === 'function' && (
               <button type="button" className={`live-round${screenTrack ? ' is-active' : ''}`} onClick={() => void (screenTrack ? stopScreenShare() : startScreenShare())} aria-pressed={Boolean(screenTrack)} aria-label={screenTrack ? 'Stop sharing your screen' : 'Share your screen'} title={screenTrack ? 'Stop sharing your screen' : 'Share your screen'}>
                 <MonitorUp size={20} />
