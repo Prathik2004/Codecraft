@@ -28,7 +28,7 @@ export interface TeacherProfile {
   onboardingCompleted: boolean
 }
 
-export type LiveRole = 'TEACHER' | 'STUDENT'
+export type LiveRole = 'TEACHER' | 'STUDENT' | 'OBSERVER'
 
 export interface LiveIceServer {
   urls: string[]
@@ -46,6 +46,9 @@ export interface LiveClassInfo {
     durationMinutes: number
     status: 'SCHEDULED' | 'COMPLETED' | 'CANCELLED'
     courseTitle?: string
+    courseId: string
+    childId: string
+    lessonId?: string
   }
   teacherName: string
   studentName: string
@@ -54,6 +57,46 @@ export interface LiveClassInfo {
   isOpen: boolean
   hasEnded: boolean
   iceServers: LiveIceServer[]
+}
+
+export interface LiveLessonResource {
+  id: string
+  title: string
+  type: 'DOCUMENT' | 'PDF' | 'PPT' | 'VIDEO' | 'CODE' | 'LINK'
+  contentType?: string
+  url?: string
+}
+
+export interface LiveLesson {
+  lessons: { id: string; title: string }[]
+  classLessonId: string | null
+  lesson: {
+    id: string
+    title: string
+    objectives: string[]
+    homeworkInstruction?: string
+    expectedResult?: string
+    expectedImageUrl?: string
+    starterCode?: string
+    codingLanguage: 'javascript' | 'html-css' | 'python'
+    resources: LiveLessonResource[]
+  } | null
+}
+
+export interface LiveTimeline {
+  role: LiveRole
+  classSession: { id: string; title?: string; number?: number; scheduledAt: string; durationMinutes: number }
+  teacherName: string
+  studentName: string
+  attendance: LiveAttendance
+  events: { role: LiveRole; type: 'JOINED' | 'LEFT' | 'FOCUS_LOST' | 'FOCUS_BACK'; at: string }[]
+  chat: { id: string; senderName: string; role: LiveRole; text: string; sentAt: string }[]
+  transcript: { id: string; speakerName: string; role: LiveRole; text: string; at: string }[]
+  notes: string
+  agenda: { id: string; text: string; done: boolean }[]
+  code: string
+  codeLanguage: string | null
+  whiteboards: { id: string; image: string; reason: 'CLEARED' | 'ENDED' | 'MANUAL'; takenAt: string }[]
 }
 
 export interface LiveAttendance {
@@ -370,6 +413,34 @@ export const api = createApi({
         query: (classId) => `/live/classes/${query(classId)}/attendance`,
         keepUnusedDataFor: 0,
       }),
+      getLiveLesson: build.query<LiveLesson, { classId: string; lessonId?: string }>({
+        query: ({ classId, lessonId }) =>
+          `/live/classes/${query(classId)}/lesson${lessonId ? `?lessonId=${query(lessonId)}` : ''}`,
+        // File links are signed for a few minutes, so always fetch fresh ones.
+        keepUnusedDataFor: 0,
+      }),
+      getLiveTimeline: build.query<LiveTimeline, string>({
+        query: (classId) => `/live/classes/${query(classId)}/timeline`,
+        keepUnusedDataFor: 30,
+      }),
+      saveWhiteboardSnapshot: build.mutation<
+        { id: string; takenAt: string },
+        { classId: string; image: string; reason: 'CLEARED' | 'ENDED' | 'MANUAL' }
+      >({
+        query: ({ classId, image, reason }) => ({
+          url: `/live/classes/${query(classId)}/whiteboard-snapshots`,
+          method: 'POST',
+          body: { image, reason },
+        }),
+      }),
+      createAssignment: portalMutation<{
+        courseId: string
+        lessonId?: string
+        targetChildIds: string[]
+        title: string
+        instructions: string
+        dueAt?: string
+      }>((body) => ({ url: '/teacher/assignments', method: 'POST', body })),
 
       updateClass: portalMutation<{ classId: string; body: Body }>(
         ({ classId, body }) => ({
@@ -509,6 +580,10 @@ export const {
   useUpdateClassMutation,
   useGetLiveClassQuery,
   useLazyGetLiveAttendanceQuery,
+  useGetLiveLessonQuery,
+  useGetLiveTimelineQuery,
+  useSaveWhiteboardSnapshotMutation,
+  useCreateAssignmentMutation,
   useUpdatePaymentMutation,
   useEvaluateSubmissionMutation,
   useGetParentChildrenQuery,

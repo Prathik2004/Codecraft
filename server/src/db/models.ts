@@ -56,6 +56,18 @@ import {
   LiveChatMessageSchema,
 } from '../live/schemas/live-chat-message.schema';
 import {
+  LiveClassRecord,
+  LiveClassRecordSchema,
+} from '../live/schemas/live-class-record.schema';
+import {
+  LiveTranscriptLine,
+  LiveTranscriptLineSchema,
+} from '../live/schemas/live-transcript-line.schema';
+import {
+  LiveWhiteboardSnapshot,
+  LiveWhiteboardSnapshotSchema,
+} from '../live/schemas/live-whiteboard-snapshot.schema';
+import {
   LiveSessionEvent,
   LiveSessionEventSchema,
 } from '../live/schemas/live-session-event.schema';
@@ -138,4 +150,16 @@ export const LiveSessionEventModel = getModel<LiveSessionEvent>(
 export const LiveChatMessageModel = getModel<LiveChatMessage>(
   'LiveChatMessage',
   LiveChatMessageSchema,
+);
+export const LiveClassRecordModel = getModel<LiveClassRecord>(
+  'LiveClassRecord',
+  LiveClassRecordSchema,
+);
+export const LiveTranscriptLineModel = getModel<LiveTranscriptLine>(
+  'LiveTranscriptLine',
+  LiveTranscriptLineSchema,
+);
+export const LiveWhiteboardSnapshotModel = getModel<LiveWhiteboardSnapshot>(
+  'LiveWhiteboardSnapshot',
+  LiveWhiteboardSnapshotSchema,
 );

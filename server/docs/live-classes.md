@@ -37,15 +37,53 @@ explains how it works and how to deploy it.
 - **Recording** happens entirely in the teacher's browser (canvas plus MediaRecorder) and downloads as
   a `.webm` file. The student sees a red "Recording" badge while it runs.
 
+## Classroom tools
+
+- **Shared code editor.** One Yjs document per room (`yjs`, `y-codemirror.next`). The server keeps a
+  copy, checks every update against the room's typing mode (`everyone`, `student` = student has locked
+  it, `teacher` = student handed control to the teacher) and sends `code-reset` when an update is refused.
+  Run executes in each browser's sandboxed iframe, and the Run button runs it for everyone. The final
+  code is saved to `liveclassrecords` every few seconds and when the class ends.
+- **Request control.** The teacher asks, the student allows or declines. Only the student can lock the
+  editor or give control to the teacher, and the student can take it back at any time.
+- **Lesson panel.** `GET /api/v1/live/classes/:id/lesson` returns the course's lessons and the chosen
+  lesson's resources with short-lived signed URLs. "Show to student" opens the same file on their side.
+- **Homework.** The wrap-up and the plan panel create an assignment for the class's lesson and child
+  through the normal `POST /api/v1/teacher/assignments`.
+- **Timer and agenda.** The timer counts down to the scheduled end and opens the plan panel 5 minutes
+  before. The agenda and teacher-only notes are saved to `liveclassrecords`.
+- **Focus check.** When the student's tab is hidden, only the teacher sees "switched to another tab".
+  The lobby tells the student the teacher can see this. Saved as `FOCUS_LOST`/`FOCUS_BACK` events,
+  which attendance ignores.
+- **Captions.** Each person's browser transcribes their own microphone with the Web Speech API and
+  sends the text to the room. Final lines are saved to `livetranscriptlines`. This works in Chrome and
+  Edge. Note that Chrome sends the audio to Google's speech service to do this.
+- **Parent watching quietly.** Opening `/live/<id>?watch=1` (or "Watch quietly instead" in the lobby)
+  joins as an `OBSERVER` with no camera or microphone. When the child first joins, the parent gets a
+  "your child joined class" email with that link (sent once per class).
+- **Connection quality.** Each browser reads `getStats()` every 3 seconds (round trip, packet loss,
+  bandwidth) and shows "your network is weak" before a call breaks.
+- **Whiteboard pictures.** The board is saved as an image (`livewhiteboardsnapshots`, up to 20 per class)
+  when the teacher clears it and when the class ends.
+- **Timeline.** `/live/<id>/timeline` shows joins and leaves, focus changes, chat, captions, notes,
+  agenda, final code and whiteboard pictures. It's linked from the class dialog after the class.
+
 ## Endpoints and events
 
 | | |
 |---|---|
 | `GET /api/v1/live/classes/:classId` | Room details, join window and ICE servers (teacher or the child's parent) |
 | `GET /api/v1/live/classes/:classId/attendance` | Suggested attendance (teacher) |
-| socket `join` `{ classId }` | Returns `self`, `peers`, `iceServers`, `chat`, `whiteboard`, `recording` |
+| socket `join` | Returns `self`, `peers`, `iceServers`, `chat`, `whiteboard`, `recording` |
 | socket `signal` `{ to, description?, candidate? }` | Relayed only to someone in the same room |
+| `GET /api/v1/live/classes/:classId/lesson?lessonId=` | Course lessons and the lesson's materials with signed URLs |
+| `POST /api/v1/live/classes/:classId/whiteboard-snapshots` | Save a board picture (teacher) |
+| `GET /api/v1/live/classes/:classId/timeline` | Everything saved for the class |
+| socket `join` `{ classId, observe? }` | Also returns `code`, `codeMode`, `agenda`, `presented`, `captions`, and `notes` for the teacher. `observe` is parents only |
 | socket `media-state`, `chat`, `whiteboard`, `recording`, `end-class`, `leave` | Room features. `recording`, `end-class` and clearing the whiteboard are teacher-only |
+| socket `code-update`, `code-awareness`, `code-mode`, `code-request-control`, `code-control-declined`, `code-run` | Shared editor |
+| socket `agenda`, `notes`, `present` | Teacher-only plan and lesson panel |
+| socket `focus`, `captions`, `caption` | Focus check (student, seen by teacher only) and captions |
 
 ## Deploying
 

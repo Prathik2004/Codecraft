@@ -73,4 +73,18 @@ describe('suggestAttendance', () => {
     );
     expect(result.minutesInClass).toBe(30);
   });
+
+  it('ignores tab switches when adding up time in class', () => {
+    const result = suggestAttendance(
+      [
+        student(LiveEventType.JOINED, 0),
+        student(LiveEventType.FOCUS_LOST, 10),
+        student(LiveEventType.FOCUS_BACK, 12),
+        student(LiveEventType.LEFT, 40),
+      ],
+      start,
+      at(60),
+    );
+    expect(result.minutesInClass).toBe(40);
+  });
 });

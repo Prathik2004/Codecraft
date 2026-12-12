@@ -41,7 +41,7 @@ export function suggestAttendance(
       firstJoinedAt ??= event.at;
       if (openCount === 0) openSince = event.at;
       openCount += 1;
-    } else if (openCount > 0) {
+    } else if (event.type === LiveEventType.LEFT && openCount > 0) {
       openCount -= 1;
       if (openCount === 0 && openSince) {
         milliseconds += event.at.getTime() - openSince.getTime();

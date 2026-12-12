@@ -18,6 +18,8 @@ export interface LiveClassSummary {
   durationMinutes: number;
   teacherId: string;
   childId: string;
+  courseId: string;
+  lessonId?: string;
 }
 
 export interface LiveAccess {
@@ -49,13 +51,15 @@ export function joinWindow(scheduledAt: Date, durationMinutes: number) {
 export async function resolveLiveAccess(
   user: AuthenticatedUser,
   classId: string,
-  options: { requireOpen?: boolean; now?: Date } = {},
+  options: { requireOpen?: boolean; now?: Date; observe?: boolean } = {},
 ): Promise<LiveAccess> {
   if (typeof classId !== 'string' || !classId || classId.length > 64) {
     throw new NotFoundException('Class not found');
   }
   const session = await ClassSessionModel.findById(classId)
-    .select('teacherId childId title number scheduledAt durationMinutes status')
+    .select(
+      'teacherId childId courseId lessonId title number scheduledAt durationMinutes status',
+    )
     .lean()
     .exec();
   if (!session) throw new NotFoundException('Class not found');
@@ -78,6 +82,14 @@ export async function resolveLiveAccess(
     }
   }
   if (!role) throw new NotFoundException('Class not found');
+  // Only the child's parent may watch quietly; the teacher always joins as the teacher.
+  if (options.observe) {
+    if (role !== LiveParticipantRole.STUDENT) {
+      throw new ForbiddenException('Only the parent can watch a class quietly');
+    }
+    role = LiveParticipantRole.OBSERVER;
+    displayName = user.name;
+  }
 
   const { opensAt, closesAt } = joinWindow(
     session.scheduledAt,
@@ -109,6 +121,8 @@ export async function resolveLiveAccess(
       durationMinutes: session.durationMinutes,
       teacherId: session.teacherId,
       childId: session.childId,
+      courseId: session.courseId,
+      lessonId: session.lessonId,
     },
     opensAt,
     closesAt,

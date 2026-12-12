@@ -1,6 +1,7 @@
 import { Eraser, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { WhiteboardOp } from './live-types'
+import { drawStroke } from './whiteboard-draw'
 
 const COLORS = ['#1f2933', '#1985a1', '#d64545', '#2f9e44', '#f08c00']
 const SEND_EVERY_MS = 60
@@ -12,27 +13,15 @@ interface Props {
   canClear: boolean
   onDraw: (op: WhiteboardOp) => void
   subscribe: (listener: (op: WhiteboardOp) => void) => () => void
-}
-
-function drawStroke(context: CanvasRenderingContext2D, stroke: Stroke, width: number, height: number) {
-  if (!stroke.points.length) return
-  context.strokeStyle = stroke.color
-  context.lineWidth = stroke.width
-  context.lineCap = 'round'
-  context.lineJoin = 'round'
-  context.beginPath()
-  const [first, ...rest] = stroke.points
-  context.moveTo(first[0] * width, first[1] * height)
-  if (!rest.length) context.lineTo(first[0] * width + 0.1, first[1] * height)
-  for (const [x, y] of rest) context.lineTo(x * width, y * height)
-  context.stroke()
+  /** Someone watching quietly can see the board but not draw. */
+  readOnly?: boolean
 }
 
 /**
  * A shared whiteboard. Points are stored as fractions of the board's size, so the drawing lines up on
  * any screen. Strokes are sent in small pieces while drawing, so the other person sees them live.
  */
-export function Whiteboard({ ops, canClear, onDraw, subscribe }: Props) {
+export function Whiteboard({ ops, canClear, onDraw, subscribe, readOnly = false }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const opsRef = useRef(ops)
   const [color, setColor] = useState(COLORS[0])
@@ -110,7 +99,7 @@ export function Whiteboard({ ops, canClear, onDraw, subscribe }: Props) {
 
   return (
     <div className="live-whiteboard">
-      <div className="live-whiteboard-tools" role="toolbar" aria-label="Whiteboard tools">
+      {!readOnly && <div className="live-whiteboard-tools" role="toolbar" aria-label="Whiteboard tools">
         {COLORS.map((swatch) => (
           <button
             key={swatch}
@@ -146,12 +135,13 @@ export function Whiteboard({ ops, canClear, onDraw, subscribe }: Props) {
             <Trash2 size={16} />
           </button>
         )}
-      </div>
+      </div>}
       <canvas
         ref={canvasRef}
         className="live-whiteboard-canvas"
         aria-label="Shared whiteboard"
         onPointerDown={(event) => {
+          if (readOnly) return
           event.currentTarget.setPointerCapture(event.pointerId)
           drawing.current = {
             id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,

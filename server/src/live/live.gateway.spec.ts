@@ -2,6 +2,7 @@ import { createServer, type Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'socket.io';
 import { io as connect, type Socket } from 'socket.io-client';
+import * as Y from 'yjs';
 import type { AuthenticatedUser } from '../auth/interfaces/jwt-payload.interface';
 import { NotFoundException } from '../common/http-error';
 import { UserRole } from '../users/schemas/user.schema';
@@ -33,6 +34,9 @@ const classSession = {
 
 type JoinAck = {
   ok: boolean;
+  code?: ArrayBuffer;
+  codeMode?: string;
+  notes?: string;
   error?: string;
   self?: { socketId: string; role: string };
   peers?: { socketId: string; name: string }[];
@@ -46,9 +50,17 @@ describe('live class gateway', () => {
   let url: string;
   const sockets: Socket[] = [];
   const events: { userId: string; type: LiveEventType }[] = [];
+  let saved: {
+    agenda?: unknown;
+    notes?: string;
+    code?: string;
+    transcript: string[];
+    notified: number;
+  };
 
   beforeEach(async () => {
     events.length = 0;
+    saved = { transcript: [], notified: 0 };
     http = createServer();
     gateway = attachLiveGateway(http, {
       corsOrigin: 'http://localhost',
@@ -59,7 +71,7 @@ describe('live class gateway', () => {
             ? Promise.resolve(user)
             : Promise.reject(new Error('bad token'));
         },
-        resolveAccess: (user, classId): Promise<LiveAccess> => {
+        resolveAccess: (user, classId, { observe }): Promise<LiveAccess> => {
           if (classId !== 'class-1' || user.id === 's1') {
             return Promise.reject(new NotFoundException('Class not found'));
           }
@@ -67,7 +79,9 @@ describe('live class gateway', () => {
             role:
               user.role === UserRole.TEACHER
                 ? LiveParticipantRole.TEACHER
-                : LiveParticipantRole.STUDENT,
+                : observe
+                  ? LiveParticipantRole.OBSERVER
+                  : LiveParticipantRole.STUDENT,
             displayName: user.role === UserRole.TEACHER ? user.name : 'Kid',
             classSession,
             opensAt: new Date(0),
@@ -89,6 +103,27 @@ describe('live class gateway', () => {
             sentAt: new Date().toISOString(),
           }),
         chatHistory: () => Promise.resolve([]),
+        loadRecord: () => Promise.resolve({ notes: 'saved notes', agenda: [] }),
+        saveAgenda: (_classId, agenda) => {
+          saved.agenda = agenda;
+          return Promise.resolve();
+        },
+        saveNotes: (_classId, notes) => {
+          saved.notes = notes;
+          return Promise.resolve();
+        },
+        saveCode: (_classId, code) => {
+          saved.code = code;
+          return Promise.resolve();
+        },
+        saveTranscriptLine: (line) => {
+          saved.transcript.push(line.text);
+          return Promise.resolve();
+        },
+        notifyChildJoined: () => {
+          saved.notified += 1;
+          return Promise.resolve();
+        },
       },
     });
     await new Promise<void>((resolve) => http.listen(0, resolve));
@@ -111,11 +146,13 @@ describe('live class gateway', () => {
     return socket;
   }
 
-  function join(socket: Socket, classId = 'class-1') {
+  function join(socket: Socket, classId = 'class-1', observe = false) {
     return new Promise<JoinAck>((resolve) =>
-      socket.emit('join', { classId }, resolve),
+      socket.emit('join', { classId, observe }, resolve),
     );
   }
+
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 100));
 
   function next<T>(socket: Socket, event: string) {
     return new Promise<T>((resolve) => socket.once(event, resolve));
@@ -203,5 +240,120 @@ describe('live class gateway', () => {
     teacher.emit('end-class');
     await ended;
     expect(endedForTeacher).toBe(false);
+  });
+
+  it('syncs the shared code and enforces who may type', async () => {
+    const teacher = client('teacher');
+    const teacherAck = await join(teacher);
+    expect(teacherAck.notes).toBe('saved notes');
+    const parent = client('parent');
+    const parentAck = await join(parent);
+    expect(parentAck.notes).toBeUndefined();
+
+    const studentDoc = new Y.Doc();
+    Y.applyUpdate(studentDoc, new Uint8Array(parentAck.code as ArrayBuffer));
+    const received = next<ArrayBuffer>(teacher, 'code-update');
+    studentDoc.on('update', (update: Uint8Array) =>
+      parent.emit('code-update', update),
+    );
+    studentDoc.getText('code').insert(0, 'print("hi")');
+    const teacherDoc = new Y.Doc();
+    Y.applyUpdate(teacherDoc, new Uint8Array(await received));
+    expect(teacherDoc.getText('code').toJSON()).toBe('print("hi")');
+
+    // The student locks the editor; the teacher's edits are refused and corrected.
+    const locked = next<{ mode: string }>(teacher, 'code-mode');
+    parent.emit('code-mode', { mode: 'student' });
+    expect((await locked).mode).toBe('student');
+    const reset = next(teacher, 'code-reset');
+    const teacherEdit = new Y.Doc();
+    Y.applyUpdate(teacherEdit, Y.encodeStateAsUpdate(teacherDoc));
+    teacherEdit.on('update', (update: Uint8Array) =>
+      teacher.emit('code-update', update),
+    );
+    teacherEdit.getText('code').insert(0, '# teacher ');
+    await reset;
+
+    // The teacher cannot take control without asking, but can ask.
+    teacher.emit('code-mode', { mode: 'teacher' });
+    const asked = next<{ by: string }>(parent, 'code-control-requested');
+    teacher.emit('code-request-control');
+    expect((await asked).by).toBe('Tess');
+    const granted = next<{ mode: string }>(teacher, 'code-mode');
+    parent.emit('code-mode', { mode: 'teacher' });
+    expect((await granted).mode).toBe('teacher');
+
+    parent.disconnect();
+    teacher.disconnect();
+    await tick();
+    expect(saved.code).toBe('print("hi")');
+  });
+
+  it('lets a parent watch quietly, and tells only the teacher about tab switches', async () => {
+    const teacher = client('teacher');
+    await join(teacher);
+    const parent = client('parent');
+    await join(parent);
+    expect(saved.notified).toBe(1);
+
+    const watcher = client('parent');
+    const watching = next<{ role: string }>(teacher, 'peer-joined');
+    const watcherAck = await join(watcher, 'class-1', true);
+    expect(watcherAck.ok).toBe(true);
+    expect((await watching).role).toBe(LiveParticipantRole.OBSERVER);
+    expect(saved.notified).toBe(1);
+
+    let watcherSawFocus = false;
+    watcher.on('peer-focus', () => {
+      watcherSawFocus = true;
+    });
+    const focus = next<{ visible: boolean }>(teacher, 'peer-focus');
+    parent.emit('focus', { visible: false });
+    expect((await focus).visible).toBe(false);
+    expect(watcherSawFocus).toBe(false);
+
+    // Observers cannot chat-edit code or draw.
+    let teacherGotCode = false;
+    teacher.on('code-update', () => {
+      teacherGotCode = true;
+    });
+    const doc = new Y.Doc();
+    doc.on('update', (update: Uint8Array) =>
+      watcher.emit('code-update', update),
+    );
+    doc.getText('code').insert(0, 'x');
+    await tick();
+    expect(teacherGotCode).toBe(false);
+  });
+
+  it('saves the agenda, notes and final captions', async () => {
+    const teacher = client('teacher');
+    await join(teacher);
+    const parent = client('parent');
+    await join(parent);
+
+    const agenda = next<unknown[]>(parent, 'agenda');
+    const items = [{ id: 'a', text: 'Loops', done: false }];
+    const agendaAck = await new Promise<{ ok: boolean }>((resolve) =>
+      teacher.emit('agenda', { items }, resolve),
+    );
+    expect(agendaAck.ok).toBe(true);
+    expect(await agenda).toEqual(items);
+    expect(saved.agenda).toEqual(items);
+
+    parent.emit('notes', { text: 'not allowed' }, () => undefined);
+    await new Promise((resolve) =>
+      teacher.emit('notes', { text: 'Great work' }, resolve),
+    );
+    expect(saved.notes).toBe('Great work');
+
+    const on = next(parent, 'captions');
+    teacher.emit('captions', { active: true });
+    await on;
+    const caption = next<{ text: string; name: string }>(parent, 'caption');
+    teacher.emit('caption', { text: 'hello class', final: true });
+    expect(await caption).toMatchObject({ text: 'hello class', name: 'Tess' });
+    await tick();
+    expect(saved.transcript).toEqual(['hello class']);
   });
 });

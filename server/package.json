@@ -37,7 +37,8 @@
     "mongoose": "^8.19.1",
     "multer": "^2.5.0",
     "reflect-metadata": "^0.2.2",
-    "socket.io": "^4.8.4"
+    "socket.io": "^4.8.4",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",

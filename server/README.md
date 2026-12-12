@@ -96,7 +96,9 @@ errors return a safe generic message while details are logged server-side.
 ## Live classes
 
 Classes have a built-in video room at `/live/<classId>` with video, screen share, chat, a whiteboard
-and recording, all with no paid video service. WebRTC carries the media browser to browser, and
+and recording, plus classroom tools: a shared code editor, lesson panel, homework, timer and agenda,
+focus check, captions, quiet parent watching, connection quality and a class timeline. All with no
+paid video service. WebRTC carries the media browser to browser, and
 Socket.IO on this API handles signaling (`src/live/`). Attendance is suggested from when the student
 was in the room. For deployment (nginx WebSocket settings, `VITE_LIVE_URL` on Vercel, and the optional
 self-hosted coturn TURN relay), see [docs/live-classes.md](docs/live-classes.md).

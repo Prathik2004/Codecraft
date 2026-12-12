@@ -3,15 +3,20 @@ import { HydratedDocument, Schema } from 'mongoose';
 export enum LiveEventType {
   JOINED = 'JOINED',
   LEFT = 'LEFT',
+  /** The student switched to another tab or window during class. */
+  FOCUS_LOST = 'FOCUS_LOST',
+  FOCUS_BACK = 'FOCUS_BACK',
 }
 
 export enum LiveParticipantRole {
   TEACHER = 'TEACHER',
   STUDENT = 'STUDENT',
+  /** A parent watching quietly from another device: sees and hears the class, sends nothing. */
+  OBSERVER = 'OBSERVER',
 }
 
 /**
- * One join or leave in a live class. Attendance is suggested from these events, and they stay as a
+ * One join, leave or focus change in a live class. Attendance is suggested from these events, and they stay as a
  * record of who was in the room and when.
  */
 export interface LiveSessionEvent {
