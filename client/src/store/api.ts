@@ -28,6 +28,40 @@ export interface TeacherProfile {
   onboardingCompleted: boolean
 }
 
+export type LiveRole = 'TEACHER' | 'STUDENT'
+
+export interface LiveIceServer {
+  urls: string[]
+  username?: string
+  credential?: string
+}
+
+export interface LiveClassInfo {
+  role: LiveRole
+  classSession: {
+    id: string
+    title?: string
+    number?: number
+    scheduledAt: string
+    durationMinutes: number
+    status: 'SCHEDULED' | 'COMPLETED' | 'CANCELLED'
+    courseTitle?: string
+  }
+  teacherName: string
+  studentName: string
+  opensAt: string
+  closesAt: string
+  isOpen: boolean
+  hasEnded: boolean
+  iceServers: LiveIceServer[]
+}
+
+export interface LiveAttendance {
+  attendance: 'PRESENT' | 'LATE' | 'ABSENT'
+  firstJoinedAt: string | null
+  minutesInClass: number
+}
+
 type Body = Record<string, unknown>
 type Week = { from: string; to: string }
 
@@ -327,6 +361,16 @@ export const api = createApi({
           body,
         }),
       ),
+      // ---- Live classes
+      getLiveClass: build.query<LiveClassInfo, string>({
+        query: (classId) => `/live/classes/${query(classId)}`,
+        keepUnusedDataFor: 0,
+      }),
+      getLiveAttendance: build.query<LiveAttendance, string>({
+        query: (classId) => `/live/classes/${query(classId)}/attendance`,
+        keepUnusedDataFor: 0,
+      }),
+
       updateClass: portalMutation<{ classId: string; body: Body }>(
         ({ classId, body }) => ({
           url: `/teacher/classes/${query(classId)}`,
@@ -463,6 +507,8 @@ export const {
   useResendInvitationMutation,
   useEnrollChildMutation,
   useUpdateClassMutation,
+  useGetLiveClassQuery,
+  useLazyGetLiveAttendanceQuery,
   useUpdatePaymentMutation,
   useEvaluateSubmissionMutation,
   useGetParentChildrenQuery,

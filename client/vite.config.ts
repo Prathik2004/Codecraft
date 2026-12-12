@@ -27,6 +27,12 @@ export default defineConfig(({ mode }) => {
           target: `http://127.0.0.1:${backendPort}`,
           changeOrigin: true,
         },
+        // Live classes: WebRTC signaling runs over a WebSocket on the API.
+        '/socket.io': {
+          target: `http://127.0.0.1:${backendPort}`,
+          changeOrigin: true,
+          ws: true,
+        },
       },
     },
   }

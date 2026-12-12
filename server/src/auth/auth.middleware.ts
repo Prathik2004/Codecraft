@@ -18,6 +18,50 @@ declare module 'express-serve-static-core' {
   }
 }
 
+/**
+ * Verifies an access token and loads the active user it belongs to. Shared by the HTTP middleware
+ * and the live-class WebSocket handshake, so both accept exactly the same tokens.
+ */
+export async function verifyAccessToken(
+  token: string | undefined,
+): Promise<AuthenticatedUser> {
+  if (!token) throw new UnauthorizedException('Access token is required');
+
+  let payload: AccessTokenPayload;
+  try {
+    const verified = jwt.verify(token, process.env.JWT_ACCESS_SECRET ?? '', {
+      algorithms: ['HS256'],
+    });
+    if (
+      typeof verified === 'string' ||
+      verified.type !== 'access' ||
+      typeof verified.sub !== 'string' ||
+      !Object.values(UserRole).includes(verified.role as UserRole)
+    ) {
+      throw new Error('Invalid access token payload');
+    }
+    payload = verified as AccessTokenPayload;
+  } catch {
+    throw new UnauthorizedException('Invalid or expired access token');
+  }
+
+  const user = await UserModel.findById(payload.sub)
+    .select('name email role isActive mustChangePassword')
+    .lean()
+    .exec();
+  if (!user || !user.isActive || user.role !== payload.role) {
+    throw new UnauthorizedException('Account is unavailable');
+  }
+
+  return {
+    id: user._id.toString(),
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    mustChangePassword: user.mustChangePassword,
+  };
+}
+
 export const authenticate: RequestHandler = async (
   request,
   _response,
@@ -26,41 +70,7 @@ export const authenticate: RequestHandler = async (
   try {
     const authorization = request.header('authorization');
     const token = authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
-    if (!token) throw new UnauthorizedException('Access token is required');
-
-    let payload: AccessTokenPayload;
-    try {
-      const verified = jwt.verify(token, process.env.JWT_ACCESS_SECRET ?? '', {
-        algorithms: ['HS256'],
-      });
-      if (
-        typeof verified === 'string' ||
-        verified.type !== 'access' ||
-        typeof verified.sub !== 'string' ||
-        !Object.values(UserRole).includes(verified.role as UserRole)
-      ) {
-        throw new Error('Invalid access token payload');
-      }
-      payload = verified as AccessTokenPayload;
-    } catch {
-      throw new UnauthorizedException('Invalid or expired access token');
-    }
-
-    const user = await UserModel.findById(payload.sub)
-      .select('name email role isActive mustChangePassword')
-      .lean()
-      .exec();
-    if (!user || !user.isActive || user.role !== payload.role) {
-      throw new UnauthorizedException('Account is unavailable');
-    }
-
-    request.user = {
-      id: user._id.toString(),
-      email: user.email,
-      name: user.name,
-      role: user.role,
-      mustChangePassword: user.mustChangePassword,
-    };
+    request.user = await verifyAccessToken(token);
     setAuditActor(request.user.id, request.user.role);
     next();
   } catch (error) {

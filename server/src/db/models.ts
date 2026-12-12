@@ -51,6 +51,14 @@ import {
   TeacherStudent,
   TeacherStudentSchema,
 } from '../workspace/schemas/teacher-student.schema';
+import {
+  LiveChatMessage,
+  LiveChatMessageSchema,
+} from '../live/schemas/live-chat-message.schema';
+import {
+  LiveSessionEvent,
+  LiveSessionEventSchema,
+} from '../live/schemas/live-session-event.schema';
 import { useUuidIds } from '../common/uuid';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { Teacher, TeacherSchema } from '../teachers/schemas/teacher.schema';
@@ -123,3 +131,11 @@ export const AnnouncementModel = getModel<Announcement>(
 );
 export const AuditLogModel = getModel<AuditLog>('AuditLog', AuditLogSchema);
 export const EnquiryModel = getModel<Enquiry>('Enquiry', EnquirySchema);
+export const LiveSessionEventModel = getModel<LiveSessionEvent>(
+  'LiveSessionEvent',
+  LiveSessionEventSchema,
+);
+export const LiveChatMessageModel = getModel<LiveChatMessage>(
+  'LiveChatMessage',
+  LiveChatMessageSchema,
+);

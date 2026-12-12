@@ -1,11 +1,7 @@
 export function validateEnvironment(
   environment: Record<string, unknown>,
 ): Record<string, unknown> {
-  const required = [
-    'MONGODB_URI',
-    'JWT_ACCESS_SECRET',
-    'JWT_REFRESH_SECRET',
-  ];
+  const required = ['MONGODB_URI', 'JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET'];
 
   for (const key of required) {
     if (typeof environment[key] !== 'string' || !environment[key]) {
@@ -24,9 +20,16 @@ export function validateEnvironment(
 
   // The frontend's address comes from FRONTEND_PORT (local development). FRONTEND_URL can override it,
   // for example with a deployed domain.
-  if (typeof environment.FRONTEND_URL !== 'string' || !environment.FRONTEND_URL) {
+  if (
+    typeof environment.FRONTEND_URL !== 'string' ||
+    !environment.FRONTEND_URL
+  ) {
     const frontendPort = Number(environment.FRONTEND_PORT);
-    if (!Number.isInteger(frontendPort) || frontendPort < 1 || frontendPort > 65_535) {
+    if (
+      !Number.isInteger(frontendPort) ||
+      frontendPort < 1 ||
+      frontendPort > 65_535
+    ) {
       throw new Error(
         'Set FRONTEND_PORT (1-65535), or FRONTEND_URL, so the API knows where the frontend runs',
       );
@@ -58,6 +61,38 @@ export function validateEnvironment(
     throw new Error('TRUST_PROXY must be an integer between 0 and 10');
   }
   environment.TRUST_PROXY = trustProxy;
+  // Live classes: TURN is optional, but when it is configured its shared secret must be strong.
+  if (environment.TURN_URLS !== undefined && environment.TURN_URLS !== '') {
+    if (typeof environment.TURN_URLS !== 'string') {
+      throw new Error('TURN_URLS must be a string');
+    }
+    if (
+      typeof environment.TURN_SECRET !== 'string' ||
+      environment.TURN_SECRET.length < 32
+    ) {
+      throw new Error(
+        'TURN_SECRET must be at least 32 characters when TURN_URLS is set',
+      );
+    }
+    const urls = environment.TURN_URLS.split(',')
+      .map((url) => url.trim())
+      .filter(Boolean);
+    if (!urls.length || urls.some((url) => !/^turns?:/.test(url))) {
+      throw new Error(
+        'TURN_URLS must be a comma-separated list of turn: or turns: URLs',
+      );
+    }
+  }
+  if (typeof environment.STUN_URLS === 'string' && environment.STUN_URLS) {
+    const urls = environment.STUN_URLS.split(',')
+      .map((url) => url.trim())
+      .filter(Boolean);
+    if (urls.some((url) => !/^stuns?:/.test(url))) {
+      throw new Error(
+        'STUN_URLS must be a comma-separated list of stun: or stuns: URLs',
+      );
+    }
+  }
   durationToMilliseconds(String(environment.ACCESS_TOKEN_EXPIRY));
   durationToMilliseconds(String(environment.REFRESH_TOKEN_EXPIRY));
   return environment;

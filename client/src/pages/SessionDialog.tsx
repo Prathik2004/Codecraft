@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useCancelParentClassMutation, useUpdateClassMutation } from '../store/api'
 import {
   ActionFeedback,
@@ -101,13 +102,23 @@ export function SessionDialog({ role, session, onClose }: Props) {
         )}
       </div>
 
+      {scheduled && (
+        <section className="portal-session-link">
+          <span>Live class room</span>
+          <p className="portal-session-hint">Opens 15 minutes before the class. Video, chat, screen share and whiteboard, right here in Codecraft.</p>
+          <Link className="portal-button-link" to={`/live/${encodeURIComponent(classId)}`}>
+            Join live class
+          </Link>
+        </section>
+      )}
+
       {meetingUrl && (
         <section className="portal-session-link">
           <span>{meetingProvider} link</span>
           <a href={meetingUrl} target="_blank" rel="noreferrer">{meetingUrl}</a>
           {!teacherView && scheduled && (
             <a className="portal-button-link" href={meetingUrl} target="_blank" rel="noreferrer">
-              Join class
+              Join on {meetingProvider}
             </a>
           )}
         </section>
