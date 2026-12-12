@@ -37,8 +37,12 @@ import {
   UpdateChildDto,
   UpdateClassDto,
   UpdateCourseDto,
+  UpdateAnnouncementDto,
+  UpdateAssignmentDto,
   UpdateInvoiceStatusDto,
   UpdateLessonDto,
+  UpdateModuleDto,
+  UpdateQuizDto,
   UpdateTeacherProfileDto,
   UploadLessonAssetDto,
 } from './dto/workspace.dto';
@@ -848,4 +852,102 @@ route('/parent/announcements', parentOnly, (req) =>
     user(req),
     typeof req.query.childId === 'string' ? req.query.childId : undefined,
   ),
+);
+
+// ---- Teacher content: edit and delete. The service checks ownership.
+workspaceRouter.patch(
+  '/teacher/modules/:moduleId',
+  authenticate,
+  teacherOnly,
+  validateBody(UpdateModuleDto),
+  asyncHandler(async (req, res) => {
+    res.json(
+      await service.updateModule(
+        user(req),
+        param(req, 'moduleId'),
+        req.body as UpdateModuleDto,
+      ),
+    );
+  }),
+);
+workspaceRouter.delete(
+  '/teacher/modules/:moduleId',
+  authenticate,
+  teacherOnly,
+  asyncHandler(async (req, res) => {
+    res.json(await service.deleteModule(user(req), param(req, 'moduleId')));
+  }),
+);
+workspaceRouter.patch(
+  '/teacher/assignments/:assignmentId',
+  authenticate,
+  teacherOnly,
+  validateBody(UpdateAssignmentDto),
+  asyncHandler(async (req, res) => {
+    res.json(
+      await service.updateAssignment(
+        user(req),
+        param(req, 'assignmentId'),
+        req.body as UpdateAssignmentDto,
+      ),
+    );
+  }),
+);
+workspaceRouter.delete(
+  '/teacher/assignments/:assignmentId',
+  authenticate,
+  teacherOnly,
+  asyncHandler(async (req, res) => {
+    res.json(
+      await service.deleteAssignment(user(req), param(req, 'assignmentId')),
+    );
+  }),
+);
+workspaceRouter.patch(
+  '/teacher/quizzes/:quizId',
+  authenticate,
+  teacherOnly,
+  validateBody(UpdateQuizDto),
+  asyncHandler(async (req, res) => {
+    res.json(
+      await service.updateQuiz(
+        user(req),
+        param(req, 'quizId'),
+        req.body as UpdateQuizDto,
+      ),
+    );
+  }),
+);
+workspaceRouter.delete(
+  '/teacher/quizzes/:quizId',
+  authenticate,
+  teacherOnly,
+  asyncHandler(async (req, res) => {
+    res.json(await service.deleteQuiz(user(req), param(req, 'quizId')));
+  }),
+);
+workspaceRouter.patch(
+  '/teacher/announcements/:announcementId',
+  authenticate,
+  teacherOnly,
+  validateBody(UpdateAnnouncementDto),
+  asyncHandler(async (req, res) => {
+    res.json(
+      await service.updateAnnouncement(
+        user(req),
+        param(req, 'announcementId'),
+        req.body as UpdateAnnouncementDto,
+      ),
+    );
+  }),
+);
+workspaceRouter.delete(
+  '/teacher/announcements/:announcementId',
+  authenticate,
+  teacherOnly,
+  asyncHandler(async (req, res) => {
+    res.json(
+      await service.deleteAnnouncement(user(req), param(req, 'announcementId')),
+    );
+  }),
 );

@@ -19,7 +19,11 @@ import {
   EnrollChildDto,
   UpdateChildDto,
   UpdateCourseDto,
+  UpdateAnnouncementDto,
+  UpdateAssignmentDto,
   UpdateLessonDto,
+  UpdateModuleDto,
+  UpdateQuizDto,
   UpdateTeacherProfileDto,
   UploadLessonAssetDto,
 } from './dto/workspace.dto';
@@ -2828,7 +2832,7 @@ export class WorkspaceService {
   async listTeacherQuizzes(user: AuthenticatedUser, limit = 100) {
     const teacherId = this.objectId(user.id, 'user id');
     return this.quizzes
-      .find({ teacherId })
+      .find({ teacherId, isActive: true })
       .select('_id courseId lessonId title questions isActive createdAt')
       .sort({ createdAt: -1 })
       .limit(Math.min(Math.max(limit, 1), 200))
@@ -3625,5 +3629,265 @@ export class WorkspaceService {
           childIds.some((childId) => childId === enrollment.childId),
       );
     });
+  }
+
+  // ---- Teacher content: editing and deleting modules, assignments, quizzes
+  // and announcements. Every method checks that the signed-in teacher owns the
+  // item (through its course for modules) before changing it.
+
+  private async requireTeacherModule(teacherId: Id, moduleId: Id) {
+    const module = await this.modules.findById(moduleId).lean().exec();
+    if (!module) throw new NotFoundException('Module not found');
+    await this.requireTeacherCourse(teacherId, module.courseId);
+    return module;
+  }
+
+  async updateModule(
+    user: AuthenticatedUser,
+    moduleIdValue: string,
+    input: UpdateModuleDto,
+  ) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const moduleId = this.objectId(moduleIdValue, 'moduleId');
+    const module = await this.requireTeacherModule(teacherId, moduleId);
+    try {
+      const updated = await this.modules
+        .findOneAndUpdate(
+          { _id: moduleId, courseId: module.courseId },
+          { $set: input },
+          { new: true, runValidators: true },
+        )
+        .lean()
+        .exec();
+      if (!updated) throw new NotFoundException('Module not found');
+      return updated;
+    } catch (error) {
+      if (this.isDuplicateKey(error)) {
+        throw new ConflictException('A module already uses that position');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Deletes a module with its lessons and their resources. Refused while any of
+   * those lessons is still used by an active assignment or quiz, or by a class
+   * that has not happened yet, so learners never lose work they can see.
+   */
+  async deleteModule(user: AuthenticatedUser, moduleIdValue: string) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const moduleId = this.objectId(moduleIdValue, 'moduleId');
+    const module = await this.requireTeacherModule(teacherId, moduleId);
+    const storageKeys = await this.inTransaction(async (session) => {
+      const lessons = await this.lessons
+        .find({ moduleId })
+        .select('_id expectedImageKey')
+        .session(session)
+        .lean()
+        .exec();
+      const lessonIds = lessons.map((lesson) => lesson._id);
+      const resources = lessonIds.length
+        ? await this.resources
+            .find({ lessonId: { $in: lessonIds } })
+            .select('storageKey')
+            .session(session)
+            .lean()
+            .exec()
+        : [];
+      if (lessonIds.length) {
+        const [assignments, quizzes, upcomingClasses] = await Promise.all([
+          this.assignments
+            .countDocuments({ lessonId: { $in: lessonIds }, isActive: true })
+            .session(session),
+          this.quizzes
+            .countDocuments({ lessonId: { $in: lessonIds }, isActive: true })
+            .session(session),
+          this.classSessions
+            .countDocuments({
+              lessonId: { $in: lessonIds },
+              status: ClassSessionStatus.SCHEDULED,
+            })
+            .session(session),
+        ]);
+        if (assignments + quizzes + upcomingClasses > 0) {
+          throw new ConflictException(
+            'This module has classes that are still used by assignments, quizzes or scheduled sessions. Delete or move those first.',
+          );
+        }
+        await this.resources.deleteMany(
+          { lessonId: { $in: lessonIds } },
+          { session },
+        );
+        await this.lessons.deleteMany({ moduleId }, { session });
+      }
+      await this.modules.deleteOne(
+        { _id: moduleId, courseId: module.courseId },
+        { session },
+      );
+      return [
+        ...resources.map((resource) => resource.storageKey),
+        ...lessons.map((lesson) => lesson.expectedImageKey),
+      ].filter((key): key is string => Boolean(key));
+    });
+    // Stored files go only after the delete has committed. A file that fails to
+    // delete is left behind rather than failing a delete that already happened.
+    await Promise.allSettled(
+      storageKeys.map((key) => this.storage.deleteObject(key)),
+    );
+    return { success: true };
+  }
+
+  async updateAssignment(
+    user: AuthenticatedUser,
+    assignmentIdValue: string,
+    input: UpdateAssignmentDto,
+  ) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const assignmentId = this.objectId(assignmentIdValue, 'assignmentId');
+    const assignment = await this.assignments
+      .findOne({ _id: assignmentId, teacherId, isActive: true })
+      .select('_id')
+      .lean()
+      .exec();
+    if (!assignment) throw new NotFoundException('Assignment not found');
+    if (input.maxScore !== undefined) {
+      const overScored = await this.submissions.countDocuments({
+        assignmentId,
+        teacherId,
+        status: SubmissionStatus.EVALUATED,
+        score: { $gt: input.maxScore },
+      });
+      if (overScored > 0) {
+        throw new BadRequestException(
+          'maxScore cannot be lower than a score already given for this assignment',
+        );
+      }
+    }
+    const { dueAt, ...fields } = input;
+    const set: Record<string, unknown> = { ...fields };
+    const unset: Record<string, ''> = {};
+    if (dueAt === null) unset.dueAt = '';
+    else if (dueAt !== undefined) set.dueAt = this.date(dueAt, 'dueAt');
+    const updated = await this.assignments
+      .findOneAndUpdate(
+        { _id: assignmentId, teacherId, isActive: true },
+        { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+        { new: true, runValidators: true },
+      )
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Assignment not found');
+    return updated;
+  }
+
+  /** Hides the assignment from learners. Submissions and grades are kept. */
+  async deleteAssignment(user: AuthenticatedUser, assignmentIdValue: string) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const assignmentId = this.objectId(assignmentIdValue, 'assignmentId');
+    const result = await this.assignments.updateOne(
+      { _id: assignmentId, teacherId, isActive: true },
+      { $set: { isActive: false } },
+    );
+    if (result.matchedCount === 0) {
+      throw new NotFoundException('Assignment not found');
+    }
+    return { success: true };
+  }
+
+  async updateQuiz(
+    user: AuthenticatedUser,
+    quizIdValue: string,
+    input: UpdateQuizDto,
+  ) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const quizId = this.objectId(quizIdValue, 'quizId');
+    const quiz = await this.quizzes
+      .findOne({ _id: quizId, teacherId, isActive: true })
+      .select('_id')
+      .lean()
+      .exec();
+    if (!quiz) throw new NotFoundException('Quiz not found');
+    const set: Record<string, unknown> = {};
+    if (input.title !== undefined) set.title = input.title;
+    if (input.questions !== undefined) {
+      // Changing questions after learners have answered would make their saved
+      // scores wrong, so only the title can change from then on.
+      const attempts = await this.quizAttempts.countDocuments({ quizId });
+      if (attempts > 0) {
+        throw new ConflictException(
+          'Learners have already taken this quiz, so its questions can no longer change. Create a new quiz instead.',
+        );
+      }
+      for (const question of input.questions) {
+        if (question.correctChoice >= question.choices.length) {
+          throw new BadRequestException(
+            'correctChoice must refer to an existing question choice',
+          );
+        }
+      }
+      set.questions = input.questions.map((question) => ({
+        ...question,
+        points: question.points ?? 1,
+      }));
+    }
+    const updated = await this.quizzes
+      .findOneAndUpdate(
+        { _id: quizId, teacherId, isActive: true },
+        { $set: set },
+        { new: true, runValidators: true },
+      )
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Quiz not found');
+    return updated;
+  }
+
+  /** Hides the quiz from learners. Past attempts and scores are kept. */
+  async deleteQuiz(user: AuthenticatedUser, quizIdValue: string) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const quizId = this.objectId(quizIdValue, 'quizId');
+    const result = await this.quizzes.updateOne(
+      { _id: quizId, teacherId, isActive: true },
+      { $set: { isActive: false } },
+    );
+    if (result.matchedCount === 0) {
+      throw new NotFoundException('Quiz not found');
+    }
+    return { success: true };
+  }
+
+  async updateAnnouncement(
+    user: AuthenticatedUser,
+    announcementIdValue: string,
+    input: UpdateAnnouncementDto,
+  ) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const announcementId = this.objectId(announcementIdValue, 'announcementId');
+    const updated = await this.announcements
+      .findOneAndUpdate(
+        { _id: announcementId, teacherId },
+        { $set: input },
+        { new: true, runValidators: true },
+      )
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Announcement not found');
+    return updated;
+  }
+
+  async deleteAnnouncement(
+    user: AuthenticatedUser,
+    announcementIdValue: string,
+  ) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const announcementId = this.objectId(announcementIdValue, 'announcementId');
+    const result = await this.announcements.deleteOne({
+      _id: announcementId,
+      teacherId,
+    });
+    if (result.deletedCount === 0) {
+      throw new NotFoundException('Announcement not found');
+    }
+    return { success: true };
   }
 }

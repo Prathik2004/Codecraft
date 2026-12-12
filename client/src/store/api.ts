@@ -310,6 +310,50 @@ export const api = createApi({
         method: 'POST',
         body,
       })),
+      updateQuiz: portalMutation<{ quizId: string; body: Body }>(
+        ({ quizId, body }) => ({
+          url: `/teacher/quizzes/${query(quizId)}`,
+          method: 'PATCH',
+          body,
+        }),
+      ),
+      deleteQuiz: portalMutation<string>((quizId) => ({
+        url: `/teacher/quizzes/${query(quizId)}`,
+        method: 'DELETE',
+      })),
+      updateModule: portalMutation<{ moduleId: string; body: Body }>(
+        ({ moduleId, body }) => ({
+          url: `/teacher/modules/${query(moduleId)}`,
+          method: 'PATCH',
+          body,
+        }),
+      ),
+      deleteModule: portalMutation<string>((moduleId) => ({
+        url: `/teacher/modules/${query(moduleId)}`,
+        method: 'DELETE',
+      })),
+      updateAssignment: portalMutation<{ assignmentId: string; body: Body }>(
+        ({ assignmentId, body }) => ({
+          url: `/teacher/assignments/${query(assignmentId)}`,
+          method: 'PATCH',
+          body,
+        }),
+      ),
+      deleteAssignment: portalMutation<string>((assignmentId) => ({
+        url: `/teacher/assignments/${query(assignmentId)}`,
+        method: 'DELETE',
+      })),
+      updateAnnouncement: portalMutation<{ announcementId: string; body: Body }>(
+        ({ announcementId, body }) => ({
+          url: `/teacher/announcements/${query(announcementId)}`,
+          method: 'PATCH',
+          body,
+        }),
+      ),
+      deleteAnnouncement: portalMutation<string>((announcementId) => ({
+        url: `/teacher/announcements/${query(announcementId)}`,
+        method: 'DELETE',
+      })),
       createStudent: portalMutation<Body>((body) => ({
         url: '/teacher/students',
         method: 'POST',
@@ -459,6 +503,14 @@ export const {
   useUploadLessonAssetMutation,
   useAddLessonResourceMutation,
   useCreateQuizMutation,
+  useUpdateQuizMutation,
+  useDeleteQuizMutation,
+  useUpdateModuleMutation,
+  useDeleteModuleMutation,
+  useUpdateAssignmentMutation,
+  useDeleteAssignmentMutation,
+  useUpdateAnnouncementMutation,
+  useDeleteAnnouncementMutation,
   useCreateStudentMutation,
   useResendInvitationMutation,
   useEnrollChildMutation,
