@@ -18,6 +18,8 @@ import { requestGuard } from './common/security/request-guard';
 import { validateEnvironment } from './config/environment';
 import { enquiryRouter } from './enquiries/enquiries.routes';
 import { startReminderScheduler } from './reminders/reminder-scheduler';
+import { attachLiveGateway } from './live/live.gateway';
+import { liveRouter } from './live/live.routes';
 import { workspaceRouter } from './workspace/workspace.routes';
 
 async function bootstrap() {
@@ -100,6 +102,7 @@ async function bootstrap() {
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/enquiries', enquiryRouter);
   app.use('/api/v1/audit', auditRouter);
+  app.use('/api/v1/live', liveRouter);
   app.use('/api/v1', workspaceRouter);
 
   app.use((_request, response) => {
@@ -140,8 +143,14 @@ async function bootstrap() {
   server.keepAliveTimeout = 5_000;
   server.maxRequestsPerSocket = 1_000;
   const reminders = startReminderScheduler();
+  // Live classes: WebRTC signaling over Socket.IO on the same port (path /socket.io).
+  const liveGateway = attachLiveGateway(server, {
+    corsOrigin: frontendUrl,
+    trustProxy,
+  });
   const shutdown = async () => {
     reminders.stop();
+    await liveGateway.close();
     server.close();
     await mongoose.disconnect();
   };

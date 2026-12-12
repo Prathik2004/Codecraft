@@ -158,8 +158,11 @@ export class OverviewService extends WorkspaceDomain {
     ].map((id) => id);
     const activeQuizzes = courseIds.length
       ? await this.quizzes
-          .find({ courseId: { $in: courseIds }, isActive: true })
-          .select('_id courseId')
+          .find({
+            ...this.visibleQuizFilter(childIds),
+            courseId: { $in: courseIds },
+          })
+          .select('_id courseId isTargeted targetChildIds')
           .lean()
           .exec()
       : [];
@@ -195,6 +198,7 @@ export class OverviewService extends WorkspaceDomain {
         activeQuizzes.filter(
           (quiz) =>
             enrolledCourses.has(quiz.courseId.toString()) &&
+            this.quizIsForChild(quiz, child._id.toString()) &&
             !takenQuizKeys.has(
               `${child._id.toString()}:${quiz._id.toString()}`,
             ),

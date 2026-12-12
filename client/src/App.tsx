@@ -15,6 +15,8 @@ const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage').then(
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })))
 const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })))
 const OnboardingPage = lazy(() => import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })))
+const LiveClassPage = lazy(() => import('./pages/LiveClassPage').then((m) => ({ default: m.LiveClassPage })))
+const LiveTimelinePage = lazy(() => import('./pages/LiveTimelinePage').then((m) => ({ default: m.LiveTimelinePage })))
 const PortalLayout = lazy(() => import('./pages/PortalLayout').then((m) => ({ default: m.PortalLayout })))
 
 function LoginRoute() {
@@ -74,6 +76,23 @@ function OnboardingRoute() {
   return <OnboardingPage profile={profile.data} accessToken={accessToken} />
 }
 
+/** The live class room: only signed-in teachers and parents; the server checks the class is theirs. */
+function LiveClassRoute() {
+  const { user, loading } = useAuth()
+  if (loading) return <PageSkeleton label="Checking your session" />
+  if (!user) return <Navigate to="/login" replace />
+  if (user.mustChangePassword) return <Navigate to="/change-password" replace />
+  return <LiveClassPage role={user.role} />
+}
+
+function LiveTimelineRoute() {
+  const { user, loading } = useAuth()
+  if (loading) return <PageSkeleton label="Checking your session" />
+  if (!user) return <Navigate to="/login" replace />
+  if (user.mustChangePassword) return <Navigate to="/change-password" replace />
+  return <LiveTimelinePage role={user.role} />
+}
+
 function ChangePasswordRoute() {
   const { user, loading } = useAuth()
   if (loading) return <PageSkeleton label="Checking your session" />
@@ -94,6 +113,8 @@ function AppRoutes() {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/change-password" element={<ChangePasswordRoute />} />
       <Route path="/onboarding" element={<OnboardingRoute />} />
+      <Route path="/live/:classId" element={<LiveClassRoute />} />
+      <Route path="/live/:classId/timeline" element={<LiveTimelineRoute />} />
       <Route path="/teacher/*" element={<PortalRoute role="TEACHER" />} />
       <Route path="/parent/*" element={<PortalRoute role="PARENT" />} />
       <Route path="*" element={<Navigate to="/" replace />} />

@@ -51,6 +51,26 @@ import {
   TeacherStudent,
   TeacherStudentSchema,
 } from '../workspace/schemas/teacher-student.schema';
+import {
+  LiveChatMessage,
+  LiveChatMessageSchema,
+} from '../live/schemas/live-chat-message.schema';
+import {
+  LiveClassRecord,
+  LiveClassRecordSchema,
+} from '../live/schemas/live-class-record.schema';
+import {
+  LiveTranscriptLine,
+  LiveTranscriptLineSchema,
+} from '../live/schemas/live-transcript-line.schema';
+import {
+  LiveWhiteboardSnapshot,
+  LiveWhiteboardSnapshotSchema,
+} from '../live/schemas/live-whiteboard-snapshot.schema';
+import {
+  LiveSessionEvent,
+  LiveSessionEventSchema,
+} from '../live/schemas/live-session-event.schema';
 import { useUuidIds } from '../common/uuid';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { Teacher, TeacherSchema } from '../teachers/schemas/teacher.schema';
@@ -130,4 +150,24 @@ export const EnquiryModel = getModel<Enquiry>('Enquiry', EnquirySchema);
 export const ReminderLogModel = getModel<ReminderLog>(
   'ReminderLog',
   ReminderLogSchema,
+);
+export const LiveSessionEventModel = getModel<LiveSessionEvent>(
+  'LiveSessionEvent',
+  LiveSessionEventSchema,
+);
+export const LiveChatMessageModel = getModel<LiveChatMessage>(
+  'LiveChatMessage',
+  LiveChatMessageSchema,
+);
+export const LiveClassRecordModel = getModel<LiveClassRecord>(
+  'LiveClassRecord',
+  LiveClassRecordSchema,
+);
+export const LiveTranscriptLineModel = getModel<LiveTranscriptLine>(
+  'LiveTranscriptLine',
+  LiveTranscriptLineSchema,
+);
+export const LiveWhiteboardSnapshotModel = getModel<LiveWhiteboardSnapshot>(
+  'LiveWhiteboardSnapshot',
+  LiveWhiteboardSnapshotSchema,
 );

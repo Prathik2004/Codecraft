@@ -23,6 +23,7 @@ export class HomeworkService extends WorkspaceDomain {
       instructions: string;
       maxScore?: number;
       dueAt?: string;
+      isTemplate?: boolean;
     },
   ) {
     const teacherId = this.objectId(user.id, 'user id');
@@ -33,6 +34,22 @@ export class HomeworkService extends WorkspaceDomain {
       : undefined;
     if (lessonId)
       await this.requireLessonInCourse(teacherId, courseId, lessonId);
+    if (input.isTemplate) {
+      // Prepared homework belongs to a class and goes to a student only when it is assigned.
+      if (!lessonId)
+        throw new BadRequestException('Choose the class this homework is for');
+      return this.assignments.create({
+        teacherId,
+        courseId,
+        lessonId,
+        targetChildIds: [],
+        isTargeted: false,
+        isTemplate: true,
+        title: input.title,
+        instructions: input.instructions,
+        maxScore: input.maxScore ?? 100,
+      });
+    }
     const targetChildIds = [...new Set(input.targetChildIds ?? [])].map((id) =>
       this.objectId(id, 'targetChildId'),
     );
@@ -82,7 +99,7 @@ export class HomeworkService extends WorkspaceDomain {
   async listTeacherAssignments(user: AuthenticatedUser, limit = 100) {
     const teacherId = this.objectId(user.id, 'user id');
     return this.assignments
-      .find({ teacherId, isActive: true })
+      .find({ teacherId, isActive: true, isTemplate: { $ne: true } })
       .select(
         '_id courseId lessonId targetChildIds title instructions maxScore dueAt createdAt',
       )
@@ -136,6 +153,7 @@ export class HomeworkService extends WorkspaceDomain {
       .find({
         courseId: { $in: courseIds },
         isActive: true,
+        isTemplate: { $ne: true },
         $or: [{ isTargeted: false }, { targetChildIds: { $in: childIds } }],
       })
       .select(
@@ -231,7 +249,11 @@ export class HomeworkService extends WorkspaceDomain {
     const childId = this.objectId(childIdValue, 'childId');
     await this.requireParentChild(parentId, childId);
     const assignment = await this.assignments
-      .findOne({ _id: assignmentId, isActive: true })
+      .findOne({
+        _id: assignmentId,
+        isActive: true,
+        isTemplate: { $ne: true },
+      })
       .lean()
       .exec();
     if (!assignment) throw new NotFoundException('Assignment not found');

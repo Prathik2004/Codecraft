@@ -508,6 +508,11 @@ export class CreateAssignmentDto {
   @IsOptional()
   @IsDateString()
   dueAt?: string;
+
+  /** Prepare it for a class (lesson) and assign it later, from the live class room. */
+  @IsOptional()
+  @IsBoolean()
+  isTemplate?: boolean;
 }
 
 export class SubmitAssignmentDto {
@@ -582,6 +587,11 @@ export class CreateQuizDto {
   @ValidateNested({ each: true })
   @Type(() => QuizQuestionDto)
   questions!: QuizQuestionDto[];
+
+  /** Prepare it for a class (lesson) and assign it later, from the live class room. */
+  @IsOptional()
+  @IsBoolean()
+  isTemplate?: boolean;
 }
 
 export class SubmitQuizDto {

@@ -4,7 +4,6 @@ import {
   useCreateCourseMutation,
   useCreateLessonMutation,
   useCreateModuleMutation,
-  useCreateQuizMutation,
   useDeleteQuizMutation,
   useGetTeacherCoursesQuery,
   useGetTeacherCurriculumQuery,
@@ -21,6 +20,7 @@ import {
   QueryFeedback,
 } from '../PortalShared'
 import { FileDropzone } from '../../components/FileDropzone'
+import { PreparedWorkEditor } from '../../components/PreparedWorkEditor'
 import { QuizBuilder, type QuizDraft } from '../../components/QuizBuilder'
 import {
   asArray,
@@ -140,7 +140,6 @@ function CourseCurriculum({
   const [updateLesson] = useUpdateLessonMutation()
   const [uploadLessonAsset] = useUploadLessonAssetMutation()
   const [addLessonResource] = useAddLessonResourceMutation()
-  const [createQuiz] = useCreateQuizMutation()
   const [updateQuiz] = useUpdateQuizMutation()
   const [deleteQuiz] = useDeleteQuizMutation()
   const [editingQuizId, setEditingQuizId] = useState<string | null>(null)
@@ -176,6 +175,8 @@ function CourseCurriculum({
   const classQuizzes = asArray(quizzes.data).filter(
     (quiz) => idOf(quiz.lessonId) === editorLessonId,
   )
+  // Prepared assessments are managed in PreparedWorkEditor; these are the ones students already see.
+  const sharedClassQuizzes = classQuizzes.filter((quiz) => quiz.isTemplate !== true)
 
   const saveLesson = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -385,26 +386,20 @@ function CourseCurriculum({
           </form>
           {lessonEditor.lesson && (
             <div className="portal-class-activities">
+              <PreparedWorkEditor
+                courseId={courseId}
+                lessonId={idOf(lessonEditor.lesson)}
+                actions={actions}
+                sharedQuizzes={[]}
+              />
+              <QueryFeedback loading={quizzes.isLoading} error={quizzes.error} />
+              {sharedClassQuizzes.length > 0 && (
               <section>
-                <h3>Quizzes</h3>
-                <QuizBuilder
-                  busy={actions.busy}
-                  onSubmit={async (quiz) => Boolean(await actions.execute(
-                    () => createQuiz({
-                      courseId,
-                      lessonId: idOf(lessonEditor.lesson),
-                      title: quiz.title,
-                      questions: quiz.questions,
-                    }).unwrap(),
-                    `Quiz created with ${quiz.questions.length} question${quiz.questions.length === 1 ? '' : 's'}`,
-                  ))}
-                />
-                <QueryFeedback loading={quizzes.isLoading} error={quizzes.error} />
-                {classQuizzes.length === 0
-                  ? <p className="portal-modal-hint">No quizzes for this class yet.</p>
-                  : (
+                <h3>Earlier quizzes</h3>
+                <p className="portal-modal-hint">Made before prepared work existed, so every student in the course already sees them.</p>
+                {sharedClassQuizzes.length > 0 && (
                     <div className="portal-list">
-                      {classQuizzes.map((quiz) => {
+                      {sharedClassQuizzes.map((quiz) => {
                         const quizId = idOf(quiz)
                         const questionCount = asArray(quiz.questions).length
                         if (editingQuizId === quizId) {
@@ -493,6 +488,7 @@ function CourseCurriculum({
                     </div>
                   )}
               </section>
+              )}
             </div>
           )}
         </PortalDialog>

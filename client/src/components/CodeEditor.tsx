@@ -20,7 +20,7 @@ export interface CodeProblem {
   message: string
 }
 
-function languageExtension(language: EditorLanguage): Extension {
+export function languageExtension(language: EditorLanguage): Extension {
   switch (language) {
     case 'javascript': return javascript()
     case 'html': return html()
@@ -42,7 +42,7 @@ function javascriptMessage(code: string): string | null {
 }
 
 /** Find syntax problems using the language parser (and the JS engine for JavaScript). */
-function diagnose(state: EditorState, language: EditorLanguage): Diagnostic[] {
+export function diagnose(state: EditorState, language: EditorLanguage): Diagnostic[] {
   const doc = state.doc
   if (!doc.length || language === 'text') return []
   const code = doc.toString()
@@ -123,7 +123,7 @@ function htmlProblems(code: string, state: EditorState): Diagnostic[] {
   return problems.map((p) => ({ ...p, from: Math.min(p.from, length), to: Math.min(p.to, length) }))
 }
 
-function problemsFrom(state: EditorState, language: EditorLanguage): CodeProblem[] {
+export function problemsFrom(state: EditorState, language: EditorLanguage): CodeProblem[] {
   return diagnose(state, language).map((d) => ({ line: state.doc.lineAt(d.from).number, message: d.message }))
 }
 

@@ -1,5 +1,6 @@
 import sgMail from '@sendgrid/mail';
 import { BRAND_NAME, type RenderedEmail } from './templates/layout';
+import { childJoinedClassTemplate } from './templates/child-joined-class.template';
 import { passwordResetTemplate } from './templates/password-reset.template';
 import { studentEnrollmentTemplate } from './templates/student-enrollment.template';
 import {
@@ -97,6 +98,16 @@ export interface StudentRegistrationEmail {
   teacherName: string;
   learnerName: string;
   temporaryPassword?: string;
+}
+
+export interface ChildJoinedClassEmail {
+  recipientEmail: string;
+  recipientName: string;
+  learnerName: string;
+  teacherName: string;
+  classTitle: string;
+  classId: string;
+  joinedAtText: string;
 }
 
 export interface PasswordResetEmail {
@@ -275,6 +286,39 @@ export class SendGridEmailService {
       const config = deliveryConfig();
       const email = render(appLink(config.frontendUrl, '/parent'));
       await this.deliver(config, recipientEmail, recipientName, email, audit);
+    });
+  }
+
+  async sendChildJoinedClassEmail(
+    details: ChildJoinedClassEmail,
+  ): Promise<void> {
+    const audit: EmailAuditInfo = {
+      template: 'child-joined-class',
+      recipientEmail: details.recipientEmail,
+      recipientName: details.recipientName,
+      metadata: { classId: details.classId, learnerName: details.learnerName },
+    };
+    await this.audited(audit, async () => {
+      const config = deliveryConfig();
+      const email = childJoinedClassTemplate({
+        recipientName: details.recipientName,
+        learnerName: details.learnerName,
+        teacherName: details.teacherName,
+        classTitle: details.classTitle,
+        joinedAtText: details.joinedAtText,
+        watchUrl: appLink(
+          config.frontendUrl,
+          `/live/${encodeURIComponent(details.classId)}`,
+          { watch: '1' },
+        ),
+      });
+      await this.deliver(
+        config,
+        details.recipientEmail,
+        details.recipientName,
+        email,
+        audit,
+      );
     });
   }
 

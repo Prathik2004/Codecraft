@@ -244,6 +244,7 @@ export abstract class WorkspaceDomain {
       .find({
         courseId: { $in: courseIds },
         isActive: true,
+        isTemplate: { $ne: true },
         $or: [{ isTargeted: false }, { targetChildIds: { $in: childIds } }],
       })
       .select('_id courseId targetChildIds isTargeted')
@@ -364,6 +365,28 @@ export abstract class WorkspaceDomain {
       .exec();
     if (!lesson) throw new NotFoundException('Lesson not found');
     return lesson;
+  }
+
+  /** Quizzes a parent may see: not prepared-only ones, and targeted ones only for their children. */
+  protected visibleQuizFilter(childIds: string[]) {
+    return {
+      isActive: true,
+      isTemplate: { $ne: true },
+      $or: [
+        { isTargeted: { $ne: true } },
+        { targetChildIds: { $in: childIds } },
+      ],
+    };
+  }
+
+  protected quizIsForChild(
+    quiz: { isTargeted?: boolean; targetChildIds?: string[] },
+    childId: string,
+  ): boolean {
+    return (
+      !quiz.isTargeted ||
+      (quiz.targetChildIds ?? []).some((id) => id.toString() === childId)
+    );
   }
 
   protected isDuplicateKey(error: unknown): boolean {
