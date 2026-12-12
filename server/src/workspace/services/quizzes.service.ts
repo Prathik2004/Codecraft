@@ -1,0 +1,253 @@
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '../../common/http-error';
+import type { AuthenticatedUser } from '../../auth/interfaces/jwt-payload.interface';
+import { WorkspaceDomain } from './workspace-domain';
+
+/** Quizzes and quiz attempts. */
+export class QuizzesService extends WorkspaceDomain {
+  async createQuiz(
+    user: AuthenticatedUser,
+    input: {
+      courseId: string;
+      lessonId?: string;
+      title: string;
+      questions: Array<{
+        prompt: string;
+        choices: string[];
+        correctChoice: number;
+        points?: number;
+      }>;
+    },
+  ) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const courseId = this.objectId(input.courseId, 'courseId');
+    await this.requireTeacherCourse(teacherId, courseId);
+    const lessonId = input.lessonId
+      ? this.objectId(input.lessonId, 'lessonId')
+      : undefined;
+    if (lessonId)
+      await this.requireLessonInCourse(teacherId, courseId, lessonId);
+    for (const question of input.questions) {
+      if (question.correctChoice >= question.choices.length) {
+        throw new BadRequestException(
+          'correctChoice must refer to an existing question choice',
+        );
+      }
+    }
+    return this.quizzes.create({
+      teacherId,
+      courseId,
+      lessonId,
+      title: input.title,
+      questions: input.questions.map((question) => ({
+        ...question,
+        points: question.points ?? 1,
+      })),
+    });
+  }
+
+  async listTeacherQuizzes(user: AuthenticatedUser, limit = 100) {
+    const teacherId = this.objectId(user.id, 'user id');
+    return this.quizzes
+      .find({ teacherId })
+      .select('_id courseId lessonId title questions isActive createdAt')
+      .sort({ createdAt: -1 })
+      .limit(Math.min(Math.max(limit, 1), 200))
+      .populate({ path: 'courseId', select: 'title' })
+      .populate({ path: 'lessonId', select: 'title' })
+      .lean()
+      .exec();
+  }
+
+  async listParentQuizzes(user: AuthenticatedUser, childIdValue?: string) {
+    const parentId = this.objectId(user.id, 'user id');
+    const children = childIdValue
+      ? [
+          await this.requireParentChild(
+            parentId,
+            this.objectId(childIdValue, 'childId'),
+          ),
+        ]
+      : await this.children
+          .find({ parentId, isArchived: false })
+          .select('_id firstName lastName')
+          .lean()
+          .exec();
+    if (!children.length) return [];
+    const childIds = children.map((child) => child._id);
+    const enrollments = await this.enrollments
+      .find({ childId: { $in: childIds }, isActive: true })
+      .select('childId courseId')
+      .lean()
+      .exec();
+    const courseIds = [
+      ...new Set(enrollments.map((entry) => entry.courseId.toString())),
+    ].map((id) => id);
+    if (!courseIds.length) return [];
+    const [quizzes, courses] = await Promise.all([
+      this.quizzes
+        .find({ courseId: { $in: courseIds }, isActive: true })
+        .select('_id teacherId courseId lessonId title questions createdAt')
+        .sort({ createdAt: -1 })
+        .limit(500)
+        .lean()
+        .exec(),
+      this.courses
+        .find({ _id: { $in: courseIds }, isActive: true })
+        .select('_id title')
+        .lean()
+        .exec(),
+    ]);
+    if (!quizzes.length) return [];
+    const attempts = await this.quizAttempts
+      .find({
+        childId: { $in: childIds },
+        quizId: { $in: quizzes.map((quiz) => quiz._id) },
+      })
+      .select('quizId childId score maxScore submittedAt')
+      .lean()
+      .exec();
+    const courseById = new Map(
+      courses.map((course) => [course._id.toString(), course]),
+    );
+    const attemptByKey = new Map(
+      attempts.map((attempt) => [
+        `${attempt.quizId.toString()}:${attempt.childId.toString()}`,
+        attempt,
+      ]),
+    );
+    const enrolledByChild = new Map<string, Set<string>>();
+    for (const enrollment of enrollments) {
+      const key = enrollment.childId.toString();
+      const set = enrolledByChild.get(key) ?? new Set<string>();
+      set.add(enrollment.courseId.toString());
+      enrolledByChild.set(key, set);
+    }
+    return children.flatMap((child) =>
+      quizzes.flatMap((quiz) => {
+        const courseId = quiz.courseId.toString();
+        if (!enrolledByChild.get(child._id.toString())?.has(courseId))
+          return [];
+        const course = courseById.get(courseId);
+        if (!course) return [];
+        const attempt = attemptByKey.get(
+          `${quiz._id.toString()}:${child._id.toString()}`,
+        );
+        return [
+          {
+            child: {
+              id: child._id,
+              firstName: child.firstName,
+              lastName: child.lastName,
+            },
+            quiz: {
+              id: quiz._id,
+              title: quiz.title,
+              course: { id: course._id, title: course.title },
+              questions: attempt
+                ? undefined
+                : quiz.questions.map(({ _id, prompt, choices, points }) => ({
+                    id: _id,
+                    prompt,
+                    choices,
+                    points,
+                  })),
+            },
+            result: attempt
+              ? {
+                  score: attempt.score,
+                  maxScore: attempt.maxScore,
+                  submittedAt: attempt.submittedAt,
+                }
+              : null,
+          },
+        ];
+      }),
+    );
+  }
+
+  async submitQuizAttempt(
+    user: AuthenticatedUser,
+    quizIdValue: string,
+    childIdValue: string,
+    answersInput: Array<{ questionId: string; selectedChoice: number }>,
+  ) {
+    const parentId = this.objectId(user.id, 'user id');
+    const quizId = this.objectId(quizIdValue, 'quizId');
+    const childId = this.objectId(childIdValue, 'childId');
+    await this.requireParentChild(parentId, childId);
+    const quiz = await this.quizzes
+      .findOne({ _id: quizId, isActive: true })
+      .lean()
+      .exec();
+    if (!quiz) throw new NotFoundException('Quiz not found');
+    const enrollment = await this.enrollments
+      .findOne({
+        childId,
+        courseId: quiz.courseId,
+        teacherId: quiz.teacherId,
+        isActive: true,
+      })
+      .lean()
+      .exec();
+    if (!enrollment) throw new NotFoundException('Quiz not found');
+    if (answersInput.length !== quiz.questions.length) {
+      throw new BadRequestException(
+        'Answer every quiz question before submitting',
+      );
+    }
+    const answerById = new Map<string, number>();
+    for (const answer of answersInput) {
+      const questionId = this.objectId(
+        answer.questionId,
+        'questionId',
+      ).toString();
+      if (answerById.has(questionId)) {
+        throw new BadRequestException('A question can only be answered once');
+      }
+      answerById.set(questionId, answer.selectedChoice);
+    }
+    let score = 0;
+    let maxScore = 0;
+    const answers = quiz.questions.map((question) => {
+      const selectedChoice = answerById.get(question._id.toString());
+      if (
+        selectedChoice === undefined ||
+        selectedChoice < 0 ||
+        selectedChoice >= question.choices.length
+      ) {
+        throw new BadRequestException('Quiz answer is missing or invalid');
+      }
+      maxScore += question.points;
+      if (selectedChoice === question.correctChoice) score += question.points;
+      return { questionId: question._id, selectedChoice };
+    });
+    try {
+      const [attempt] = await this.quizAttempts.create([
+        {
+          quizId,
+          teacherId: quiz.teacherId,
+          childId,
+          submittedBy: parentId,
+          answers,
+          score,
+          maxScore,
+        },
+      ]);
+      return {
+        id: attempt._id,
+        score,
+        maxScore,
+        submittedAt: attempt.submittedAt,
+      };
+    } catch (error) {
+      if (this.isDuplicateKey(error)) {
+        throw new ConflictException('This quiz has already been submitted');
+      }
+      throw error;
+    }
+  }
+}
