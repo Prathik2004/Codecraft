@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useCancelParentClassMutation, useUpdateClassMutation } from '../store/api'
 import {
   ActionFeedback,
@@ -10,6 +11,7 @@ import {
   idOf,
   usePortalActions,
   valueText,
+  safeHref,
 } from './portal-utils'
 
 interface Props {
@@ -37,7 +39,7 @@ export function SessionDialog({ role, session, onClose }: Props) {
   const lesson = asObject(session.lessonId)
   const scheduled = session.status === 'SCHEDULED'
   const classId = idOf(session)
-  const meetingUrl = valueText(session.meetingUrl, '')
+  const meetingUrl = safeHref(session.meetingUrl, '')
   const title = valueText(
     session.title,
     valueText(lesson.title, valueText(course.title, 'Class')),
@@ -101,13 +103,32 @@ export function SessionDialog({ role, session, onClose }: Props) {
         )}
       </div>
 
+      {scheduled && (
+        <section className="portal-session-link">
+          <span>Live class room</span>
+          <p className="portal-session-hint">Opens 30 minutes before the class. Video, shared code editor, lesson slides, whiteboard and chat, right here in Codecraft.</p>
+          <Link className="portal-button-link" to={`/live/${encodeURIComponent(classId)}`}>
+            Join live class
+          </Link>
+        </section>
+      )}
+
+      {!scheduled && (
+        <section className="portal-session-link">
+          <span>After the class</span>
+          <Link className="portal-button-link" to={`/live/${encodeURIComponent(classId)}/timeline`}>
+            View class timeline
+          </Link>
+        </section>
+      )}
+
       {meetingUrl && (
         <section className="portal-session-link">
           <span>{meetingProvider} link</span>
           <a href={meetingUrl} target="_blank" rel="noreferrer">{meetingUrl}</a>
           {!teacherView && scheduled && (
             <a className="portal-button-link" href={meetingUrl} target="_blank" rel="noreferrer">
-              Join class
+              Join on {meetingProvider}
             </a>
           )}
         </section>

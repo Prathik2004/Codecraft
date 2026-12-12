@@ -32,6 +32,20 @@ export function asArray(value: unknown): ApiObject[] {
     : []
 }
 
+/**
+ * Returns the value only if it is an absolute http(s) URL, so links built from saved data can never
+ * run `javascript:` or `data:` code when clicked. Anything else becomes the fallback.
+ */
+export function safeHref(value: unknown, fallback = '#'): string {
+  if (typeof value !== 'string') return fallback
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : fallback
+  } catch {
+    return fallback
+  }
+}
+
 export function valueText(value: unknown, fallback = '—'): string {
   if (typeof value === 'string' || typeof value === 'number') {
     return String(value)

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      Isolated runner for student code. The portal loads this page in an iframe with
+      sandbox="allow-scripts" (no allow-same-origin), so it runs in an opaque origin and cannot read
+      the portal's cookies, storage, tokens or DOM. It has its own policy, served by vercel.json,
+      that allows inline scripts but no network access. The portal's strict policy does not apply
+      here, which is why the code runs in this page and not in an srcdoc frame.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <title>Code runner</title>
+  </head>
+  <body>
+    <script>
+      window.addEventListener(
+        'message',
+        function (event) {
+          if (event.source !== window.parent) return
+          var data = event.data
+          if (!data || data.type !== 'course-class-run' || typeof data.document !== 'string') return
+          document.open()
+          document.write(data.document)
+          document.close()
+        },
+        { once: true },
+      )
+      window.parent.postMessage({ type: 'course-class-runner-ready' }, '*')
+    </script>
+  </body>
+</html>

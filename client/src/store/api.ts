@@ -28,6 +28,98 @@ export interface TeacherProfile {
   onboardingCompleted: boolean
 }
 
+export type LiveRole = 'TEACHER' | 'STUDENT' | 'OBSERVER'
+
+export interface LiveIceServer {
+  urls: string[]
+  username?: string
+  credential?: string
+}
+
+export interface LiveClassInfo {
+  role: LiveRole
+  classSession: {
+    id: string
+    title?: string
+    number?: number
+    scheduledAt: string
+    durationMinutes: number
+    status: 'SCHEDULED' | 'COMPLETED' | 'CANCELLED'
+    courseTitle?: string
+    courseId: string
+    childId: string
+    lessonId?: string
+  }
+  teacherName: string
+  studentName: string
+  opensAt: string
+  closesAt: string
+  isOpen: boolean
+  hasEnded: boolean
+  iceServers: LiveIceServer[]
+}
+
+export interface LiveLessonResource {
+  id: string
+  title: string
+  type: 'DOCUMENT' | 'PDF' | 'PPT' | 'VIDEO' | 'CODE' | 'LINK'
+  contentType?: string
+  url?: string
+}
+
+export interface LiveLesson {
+  lessons: { id: string; title: string }[]
+  classLessonId: string | null
+  lesson: {
+    id: string
+    title: string
+    objectives: string[]
+    homeworkInstruction?: string
+    expectedResult?: string
+    expectedImageUrl?: string
+    starterCode?: string
+    codingLanguage: 'javascript' | 'html-css' | 'python'
+    resources: LiveLessonResource[]
+  } | null
+}
+
+export interface LiveTimeline {
+  role: LiveRole
+  classSession: { id: string; title?: string; number?: number; scheduledAt: string; durationMinutes: number }
+  teacherName: string
+  studentName: string
+  /** Parents (and so students) get only the chat and transcript; the rest is for the teacher. */
+  restricted: boolean
+  attendance?: LiveAttendance
+  events?: { role: LiveRole; type: 'JOINED' | 'LEFT' | 'FOCUS_LOST' | 'FOCUS_BACK'; at: string }[]
+  chat: { id: string; senderName: string; role: LiveRole; text: string; sentAt: string }[]
+  transcript: { id: string; speakerName: string; role: LiveRole; text: string; at: string }[]
+  notes?: string
+  agenda?: { id: string; text: string; done: boolean }[]
+  code?: string
+  codeLanguage?: string | null
+  whiteboards?: { id: string; image: string; reason: 'CLEARED' | 'ENDED' | 'MANUAL'; takenAt: string }[]
+}
+
+/** Homework or an assessment a teacher prepared for a class, to assign after a live class. */
+export interface PreparedWork {
+  kind: 'HOMEWORK' | 'ASSESSMENT'
+  id: string
+  title: string
+  lessonId: string | null
+  lessonTitle: string | null
+  instructions?: string
+  maxScore?: number
+  questionCount?: number
+  assignedAt: string | null
+}
+
+export interface LiveAttendance {
+  attendance: 'PRESENT' | 'LATE' | 'ABSENT'
+  firstJoinedAt: string | null
+  minutesInClass: number
+}
+
 type Body = Record<string, unknown>
 type Week = { from: string; to: string }
 
@@ -310,6 +402,50 @@ export const api = createApi({
         method: 'POST',
         body,
       })),
+      updateQuiz: portalMutation<{ quizId: string; body: Body }>(
+        ({ quizId, body }) => ({
+          url: `/teacher/quizzes/${query(quizId)}`,
+          method: 'PATCH',
+          body,
+        }),
+      ),
+      deleteQuiz: portalMutation<string>((quizId) => ({
+        url: `/teacher/quizzes/${query(quizId)}`,
+        method: 'DELETE',
+      })),
+      updateModule: portalMutation<{ moduleId: string; body: Body }>(
+        ({ moduleId, body }) => ({
+          url: `/teacher/modules/${query(moduleId)}`,
+          method: 'PATCH',
+          body,
+        }),
+      ),
+      deleteModule: portalMutation<string>((moduleId) => ({
+        url: `/teacher/modules/${query(moduleId)}`,
+        method: 'DELETE',
+      })),
+      updateAssignment: portalMutation<{ assignmentId: string; body: Body }>(
+        ({ assignmentId, body }) => ({
+          url: `/teacher/assignments/${query(assignmentId)}`,
+          method: 'PATCH',
+          body,
+        }),
+      ),
+      deleteAssignment: portalMutation<string>((assignmentId) => ({
+        url: `/teacher/assignments/${query(assignmentId)}`,
+        method: 'DELETE',
+      })),
+      updateAnnouncement: portalMutation<{ announcementId: string; body: Body }>(
+        ({ announcementId, body }) => ({
+          url: `/teacher/announcements/${query(announcementId)}`,
+          method: 'PATCH',
+          body,
+        }),
+      ),
+      deleteAnnouncement: portalMutation<string>((announcementId) => ({
+        url: `/teacher/announcements/${query(announcementId)}`,
+        method: 'DELETE',
+      })),
       createStudent: portalMutation<Body>((body) => ({
         url: '/teacher/students',
         method: 'POST',
@@ -327,6 +463,67 @@ export const api = createApi({
           body,
         }),
       ),
+      // ---- Live classes
+      getLiveClass: build.query<LiveClassInfo, string>({
+        query: (classId) => `/live/classes/${query(classId)}`,
+        keepUnusedDataFor: 0,
+      }),
+      getLiveAttendance: build.query<LiveAttendance, string>({
+        query: (classId) => `/live/classes/${query(classId)}/attendance`,
+        keepUnusedDataFor: 0,
+      }),
+      getLiveLesson: build.query<LiveLesson, { classId: string; lessonId?: string }>({
+        query: ({ classId, lessonId }) =>
+          `/live/classes/${query(classId)}/lesson${lessonId ? `?lessonId=${query(lessonId)}` : ''}`,
+        // File links are signed for a few minutes, so always fetch fresh ones.
+        keepUnusedDataFor: 0,
+      }),
+      getLiveTimeline: build.query<LiveTimeline, string>({
+        query: (classId) => `/live/classes/${query(classId)}/timeline`,
+        keepUnusedDataFor: 30,
+      }),
+      saveWhiteboardSnapshot: build.mutation<
+        { id: string; takenAt: string },
+        { classId: string; image: string; reason: 'CLEARED' | 'ENDED' | 'MANUAL' }
+      >({
+        query: ({ classId, image, reason }) => ({
+          url: `/live/classes/${query(classId)}/whiteboard-snapshots`,
+          method: 'POST',
+          body: { image, reason },
+        }),
+      }),
+      getLivePreparedWork: build.query<{ lessonId: string | null; items: PreparedWork[] }, string>({
+        query: (classId) => `/live/classes/${query(classId)}/prepared-work`,
+        providesTags: ['Portal'],
+        keepUnusedDataFor: 0,
+      }),
+      assignLiveWork: portalMutation<
+        { classId: string; kind: PreparedWork['kind']; templateId: string; dueAt?: string },
+        { kind: PreparedWork['kind']; id: string; title: string; dueAt: string | null }
+      >(({ classId, ...body }) => ({
+        url: `/live/classes/${query(classId)}/assign-work`,
+        method: 'POST',
+        body,
+      })),
+      getLessonPreparedWork: build.query<PreparedWork[], string>({
+        query: (lessonId) => `/teacher/lessons/${query(lessonId)}/prepared-work`,
+        providesTags: ['Portal'],
+      }),
+      removePreparedWork: portalMutation<{ kind: PreparedWork['kind']; id: string }>(({ kind, id }) => ({
+        url: `/teacher/prepared-work/${query(kind)}/${query(id)}`,
+        method: 'DELETE',
+      })),
+      createAssignment: portalMutation<{
+        courseId: string
+        lessonId?: string
+        targetChildIds?: string[]
+        title: string
+        instructions: string
+        maxScore?: number
+        dueAt?: string
+        isTemplate?: boolean
+      }>((body) => ({ url: '/teacher/assignments', method: 'POST', body })),
+
       updateClass: portalMutation<{ classId: string; body: Body }>(
         ({ classId, body }) => ({
           url: `/teacher/classes/${query(classId)}`,
@@ -459,10 +656,28 @@ export const {
   useUploadLessonAssetMutation,
   useAddLessonResourceMutation,
   useCreateQuizMutation,
+  useUpdateQuizMutation,
+  useDeleteQuizMutation,
+  useUpdateModuleMutation,
+  useDeleteModuleMutation,
+  useUpdateAssignmentMutation,
+  useDeleteAssignmentMutation,
+  useUpdateAnnouncementMutation,
+  useDeleteAnnouncementMutation,
   useCreateStudentMutation,
   useResendInvitationMutation,
   useEnrollChildMutation,
   useUpdateClassMutation,
+  useGetLiveClassQuery,
+  useLazyGetLiveAttendanceQuery,
+  useGetLiveLessonQuery,
+  useGetLiveTimelineQuery,
+  useSaveWhiteboardSnapshotMutation,
+  useCreateAssignmentMutation,
+  useGetLivePreparedWorkQuery,
+  useAssignLiveWorkMutation,
+  useGetLessonPreparedWorkQuery,
+  useRemovePreparedWorkMutation,
   useUpdatePaymentMutation,
   useEvaluateSubmissionMutation,
   useGetParentChildrenQuery,

@@ -1,48 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { CodeEditor, type CodeProblem, type EditorLanguage } from '../components/CodeEditor'
-import { asArray, valueText, type ApiObject } from './portal-utils'
+import { SandboxFrame } from '../components/SandboxFrame'
+import { htmlDocument, javascriptDocument } from '../lib/code-runner'
+import { asArray, valueText, type ApiObject, safeHref } from './portal-utils'
 
 interface Props {
   courseTitle: string
   lesson: ApiObject
   classNumber: number
   onBack: () => void
-}
-
-function escapeScript(code: string): string {
-  return code.replace(/<\/script/gi, '<\\/script')
-}
-
-function javascriptDocument(code: string): string {
-  const safeCode = escapeScript(code)
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'"></head><body><script>
-const send = (output, error) => parent.postMessage({ type: 'course-class-output', output, error }, '*');
-const lines = [];
-const format = value => {
-  if (typeof value === 'string') return value;
-  try { return JSON.stringify(value) ?? String(value); } catch { return String(value); }
-};
-console.log = (...values) => lines.push(values.map(format).join(' '));
-console.error = (...values) => lines.push(values.map(format).join(' '));
-try {
-${safeCode}
-  send(lines.join('\\n'), false);
-} catch (error) {
-  send(lines.join('\\n') + (lines.length ? '\\n' : '') + String(error), true);
-}
-</script></body></html>`
-}
-
-function htmlDocument(code: string): string {
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">`
-  const safeCode = escapeScript(code)
-  if (/<head\b[^>]*>/i.test(safeCode)) {
-    return safeCode.replace(/<head\b[^>]*>/i, (head) => `${head}${policy}`)
-  }
-  if (/<html\b[^>]*>/i.test(safeCode)) {
-    return safeCode.replace(/<html\b[^>]*>/i, (html) => `${html}<head>${policy}</head>`)
-  }
-  return `<!doctype html><html><head>${policy}</head><body>${safeCode}</body></html>`
 }
 
 export function CourseClassDetail({ courseTitle, lesson, classNumber, onBack }: Props) {
@@ -53,7 +19,7 @@ export function CourseClassDetail({ courseTitle, lesson, classNumber, onBack }: 
   const isHtml = ['html-css', 'html', 'css'].includes(language.toLowerCase())
   const resources = asArray(lesson.resources)
   const slides = resources.filter((resource) => ['PDF', 'PPT', 'DOCUMENT'].includes(valueText(resource.type).toUpperCase()))
-  const expectedImageUrl = valueText(lesson.expectedImageUrl, '')
+  const expectedImageUrl = safeHref(lesson.expectedImageUrl, '')
   const expectedResult = valueText(lesson.expectedResult, '')
   const editorLanguage: EditorLanguage = isJavaScript ? 'javascript' : isHtml ? (language.toLowerCase() === 'css' ? 'css' : 'html') : language.toLowerCase() === 'python' ? 'python' : 'text'
   const [code, setCode] = useState(starterCode)
@@ -122,7 +88,7 @@ export function CourseClassDetail({ courseTitle, lesson, classNumber, onBack }: 
         {slides.map((slide, index) => (
           <a
             className="portal-class-download"
-            href={valueText(slide.url, '#')}
+            href={safeHref(slide.url)}
             download={valueText(slide.originalName, valueText(slide.title, 'slides'))}
             target="_blank"
             rel="noreferrer"
@@ -166,12 +132,7 @@ export function CourseClassDetail({ courseTitle, lesson, classNumber, onBack }: 
         <section className="portal-class-result-card">
           <span className="portal-class-step">// 3 · output</span>
           {outputDocument ? (
-            <iframe
-              ref={frameRef}
-              title="Code output preview"
-              sandbox="allow-scripts"
-              srcDoc={outputDocument}
-            />
+            <SandboxFrame ref={frameRef} title="Code output preview" document={outputDocument} />
           ) : isJavaScript ? (
             <>
               <span className="portal-class-console-label">Console</span>
@@ -190,7 +151,7 @@ export function CourseClassDetail({ courseTitle, lesson, classNumber, onBack }: 
       </div>
 
       {resources.filter((resource) => !slides.includes(resource)).map((resource, index) => (
-        <a className="portal-class-resource" href={valueText(resource.url, '#')} target="_blank" rel="noreferrer" key={`${lessonId}-${index}`}>
+        <a className="portal-class-resource" href={safeHref(resource.url)} target="_blank" rel="noreferrer" key={`${lessonId}-${index}`}>
           {valueText(resource.title, 'Course resource')} · {valueText(resource.type)}
         </a>
       ))}

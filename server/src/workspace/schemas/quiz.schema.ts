@@ -17,6 +17,14 @@ export interface Quiz {
   title: string;
   questions: QuizQuestion[];
   isActive: boolean;
+  /** Prepared ahead for a class (lesson). Parents never see it; assigning copies it to the child. */
+  isTemplate: boolean;
+  /** Quizzes assigned from a class go to that child only. Older quizzes are for the whole course. */
+  targetChildIds: string[];
+  isTargeted: boolean;
+  sourceTemplateId?: string;
+  classSessionId?: string;
+  dueAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -46,9 +54,17 @@ export const QuizSchema = new Schema<Quiz>(
     title: { type: String, required: true, trim: true, maxlength: 160 },
     questions: { type: [quizQuestionSchema], required: true },
     isActive: { type: Boolean, default: true },
+    isTemplate: { type: Boolean, default: false },
+    targetChildIds: { type: [{ type: String, ref: 'Child' }], default: [] },
+    isTargeted: { type: Boolean, default: false },
+    sourceTemplateId: { type: String, ref: 'Quiz' },
+    classSessionId: { type: String, ref: 'ClassSession' },
+    dueAt: { type: Date },
   },
   { timestamps: true },
 );
 QuizSchema.index({ teacherId: 1, isActive: 1, createdAt: -1 });
 QuizSchema.index({ courseId: 1, isActive: 1 });
+QuizSchema.index({ teacherId: 1, courseId: 1, isTemplate: 1 });
+QuizSchema.index({ sourceTemplateId: 1, targetChildIds: 1 });
 QuizSchema.plugin(auditPlugin);

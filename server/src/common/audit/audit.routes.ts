@@ -97,7 +97,7 @@ auditRouter.get(
       const [items, total] = await Promise.all([
         AuditLogModel.find(filter)
           .select(
-            'category actorId actorRole action outcome entity entityId changes http email error requestId ip userAgent occurredAt',
+            'category actorId actorRole action outcome entity entityId changes http email auth error requestId ip userAgent occurredAt',
           )
           .sort({ occurredAt: -1, _id: -1 })
           .limit(limit)

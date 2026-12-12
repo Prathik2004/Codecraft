@@ -36,6 +36,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     pathname === '/change-password' ||
     pathname === '/onboarding' ||
     pathname.startsWith('/teacher') ||
+    pathname.startsWith('/live/') ||
     pathname.startsWith('/parent')
   const loading = needsSession && !user && sessionPath !== pathname
 

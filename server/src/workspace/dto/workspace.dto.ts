@@ -508,6 +508,11 @@ export class CreateAssignmentDto {
   @IsOptional()
   @IsDateString()
   dueAt?: string;
+
+  /** Prepare it for a class (lesson) and assign it later, from the live class room. */
+  @IsOptional()
+  @IsBoolean()
+  isTemplate?: boolean;
 }
 
 export class SubmitAssignmentDto {
@@ -582,6 +587,11 @@ export class CreateQuizDto {
   @ValidateNested({ each: true })
   @Type(() => QuizQuestionDto)
   questions!: QuizQuestionDto[];
+
+  /** Prepare it for a class (lesson) and assign it later, from the live class room. */
+  @IsOptional()
+  @IsBoolean()
+  isTemplate?: boolean;
 }
 
 export class SubmitQuizDto {
@@ -648,4 +658,81 @@ export class DateRangeQueryDto {
   @IsOptional()
   @IsDateString()
   to?: string;
+}
+
+export class UpdateModuleDto {
+  @IsOptional()
+  @Transform(trimmedString)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(160)
+  title?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(500)
+  position?: number;
+}
+
+export class UpdateAssignmentDto {
+  @IsOptional()
+  @Transform(trimmedString)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(160)
+  title?: string;
+
+  @IsOptional()
+  @Transform(trimmedString)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(8_000)
+  instructions?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10_000)
+  maxScore?: number;
+
+  /** A date sets the due date; null clears it. */
+  @IsOptional()
+  @IsDateString()
+  dueAt?: string | null;
+}
+
+export class UpdateQuizDto {
+  @IsOptional()
+  @Transform(trimmedString)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(160)
+  title?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => QuizQuestionDto)
+  questions?: QuizQuestionDto[];
+}
+
+export class UpdateAnnouncementDto {
+  @IsOptional()
+  @Transform(trimmedString)
+  @IsString()
+  @MinLength(2)
+  @MaxLength(160)
+  title?: string;
+
+  @IsOptional()
+  @Transform(trimmedString)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(8_000)
+  message?: string;
 }

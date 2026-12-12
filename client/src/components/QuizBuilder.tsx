@@ -35,16 +35,32 @@ interface Props {
   busy: boolean
   /** Resolves true when the quiz was saved, so the builder can start over. */
   onSubmit: (quiz: QuizDraft) => Promise<boolean>
+  /** A saved quiz to edit. Leave out to build a new quiz. */
+  initial?: QuizDraft
+  /** Shown as a Cancel button next to save when given. */
+  onCancel?: () => void
+}
+
+function questionsFrom(quiz: QuizDraft): Question[] {
+  return quiz.questions.map((question) => ({
+    key: nextKey(),
+    prompt: question.prompt,
+    options: question.choices.map((text) => ({ key: nextKey(), text })),
+    correct: question.correctChoice,
+  }))
 }
 
 /**
  * Builds a quiz of any number of multiple-choice questions. Each question has its own
  * options and exactly one marked-correct option.
  */
-export function QuizBuilder({ busy, onSubmit }: Props) {
+export function QuizBuilder({ busy, onSubmit, initial, onCancel }: Props) {
   const id = useId()
-  const [title, setTitle] = useState('')
-  const [questions, setQuestions] = useState<Question[]>(() => [newQuestion()])
+  const editing = initial !== undefined
+  const [title, setTitle] = useState(initial?.title ?? '')
+  const [questions, setQuestions] = useState<Question[]>(() =>
+    initial && initial.questions.length > 0 ? questionsFrom(initial) : [newQuestion()],
+  )
   const [problem, setProblem] = useState<string | null>(null)
 
   const update = (key: number, change: (question: Question) => Question) =>
@@ -190,7 +206,12 @@ export function QuizBuilder({ busy, onSubmit }: Props) {
         {questions.length} question{questions.length === 1 ? '' : 's'}
       </p>
       {problem && <p className="reference-request-error" role="alert">{problem}</p>}
-      <button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Create quiz'}</button>
+      <div className="portal-actions-row">
+        <button type="submit" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save quiz' : 'Create quiz'}</button>
+        {onCancel && (
+          <button type="button" className="portal-button-secondary" onClick={onCancel} disabled={busy}>Cancel</button>
+        )}
+      </div>
     </form>
   )
 }

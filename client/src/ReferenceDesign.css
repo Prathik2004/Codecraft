@@ -976,3 +976,4 @@
 .portal-modal-form .quiz-icon-button:focus-visible { outline: 2px solid rgba(91, 186, 210, .55); outline-offset: 2px; }
 .portal-modal-form .quiz-add { width: fit-content; min-height: 36px; padding: 7px 12px; gap: 6px; font-size: 12.5px; }
 .quiz-summary { margin: 0; color: var(--ref-muted); font-size: 12.5px; }
+.portal-session-hint { margin: 0; color: var(--ref-subtle); font-size: 13px; }
