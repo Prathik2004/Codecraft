@@ -133,6 +133,10 @@ All entries of one request share its `requestId`, which is also returned in the
 email bodies are never stored. Audit history is exposed to the actor who
 performed the operation.
 
+## Security
+
+Rate limits, injection and XSS protections, and the recommended DDoS setup in front of EC2 are described in [docs/security.md](docs/security.md).
+
 ## Validation
 
 Run from this directory:

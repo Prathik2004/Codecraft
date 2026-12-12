@@ -10,6 +10,7 @@ import {
   idOf,
   usePortalActions,
   valueText,
+  safeHref,
 } from './portal-utils'
 
 interface Props {
@@ -37,7 +38,7 @@ export function SessionDialog({ role, session, onClose }: Props) {
   const lesson = asObject(session.lessonId)
   const scheduled = session.status === 'SCHEDULED'
   const classId = idOf(session)
-  const meetingUrl = valueText(session.meetingUrl, '')
+  const meetingUrl = safeHref(session.meetingUrl, '')
   const title = valueText(
     session.title,
     valueText(lesson.title, valueText(course.title, 'Class')),

@@ -1,5 +1,4 @@
 import { Router, type Response } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import { durationToMilliseconds } from '../config/environment';
 import { asyncHandler } from '../common/async-handler';
 import { authenticate } from './auth.middleware';
@@ -13,42 +12,20 @@ import {
 } from './dto/reset-password.dto';
 import { TeacherRegistrationDto } from './dto/teacher-registration.dto';
 import { validateBody } from '../common/validate-body';
+import { requireTrustedOrigin } from '../common/security/origin-check';
+import {
+  changePasswordLimiter,
+  loginAccountLimiter,
+  loginIpLimiter,
+  passwordResetAccountLimiter,
+  passwordResetIpLimiter,
+  refreshLimiter,
+  registrationDailyLimiter,
+  registrationLimiter,
+} from '../common/security/rate-limits';
 
 const authService = new AuthService();
-
-function authRateLimit(limit: number, message: string) {
-  return rateLimit({
-    windowMs: 60_000,
-    limit,
-    standardHeaders: true,
-    legacyHeaders: false,
-    handler: (_request, response) => {
-      response.status(429).json({
-        statusCode: 429,
-        message,
-        code: 'RATE_LIMIT_EXCEEDED',
-      });
-    },
-  });
-}
-
-const loginLimiter = authRateLimit(
-  5,
-  'Too many sign-in attempts. Wait a minute before trying again.',
-);
-const registrationLimiter = authRateLimit(
-  3,
-  'Too many account creation attempts. Wait a minute before trying again.',
-);
-const refreshLimiter = authRateLimit(
-  10,
-  'Too many session refresh requests. Wait a minute before trying again.',
-);
-
-const passwordResetLimiter = authRateLimit(
-  3,
-  'Too many password reset requests. Wait a minute before trying again.',
-);
+const trustedOrigin = requireTrustedOrigin();
 
 function setRefreshTokenCookie(response: Response, refreshToken: string): void {
   response.cookie('refresh_token', refreshToken, {
@@ -64,8 +41,9 @@ export const authRouter = Router();
 
 authRouter.post(
   '/login',
-  loginLimiter,
+  loginIpLimiter,
   validateBody(LoginDto),
+  loginAccountLimiter,
   asyncHandler(async (request, response) => {
     const tokens = await authService.login(request.body as LoginDto);
     setRefreshTokenCookie(response, tokens.refreshToken);
@@ -79,6 +57,7 @@ authRouter.post(
 authRouter.post(
   '/teacher/register',
   registrationLimiter,
+  registrationDailyLimiter,
   validateBody(TeacherRegistrationDto),
   asyncHandler(async (request, response) => {
     const tokens = await authService.registerTeacher(
@@ -94,6 +73,7 @@ authRouter.post(
 
 authRouter.post(
   '/refresh',
+  trustedOrigin,
   refreshLimiter,
   asyncHandler(async (request, response) => {
     const cookieToken: unknown = request.cookies?.refresh_token;
@@ -115,6 +95,8 @@ authRouter.post(
 
 authRouter.post(
   '/logout',
+  trustedOrigin,
+  refreshLimiter,
   asyncHandler(async (request, response) => {
     const cookieToken: unknown = request.cookies?.refresh_token;
     await authService.logout(
@@ -137,6 +119,7 @@ authRouter.get('/me', authenticate, (request, response) =>
 authRouter.post(
   '/change-password',
   authenticate,
+  changePasswordLimiter,
   validateBody(ChangePasswordDto),
   asyncHandler(async (request, response) => {
     const input = request.body as ChangePasswordDto;
@@ -152,8 +135,9 @@ authRouter.post(
 
 authRouter.post(
   '/forgot-password',
-  passwordResetLimiter,
+  passwordResetIpLimiter,
   validateBody(ForgotPasswordDto),
+  passwordResetAccountLimiter,
   asyncHandler(async (request, response) => {
     await authService.requestPasswordReset(
       (request.body as ForgotPasswordDto).email,
@@ -180,7 +164,7 @@ authRouter.post(
 
 authRouter.post(
   '/reset-password',
-  passwordResetLimiter,
+  passwordResetIpLimiter,
   validateBody(ResetPasswordDto),
   asyncHandler(async (request, response) => {
     const input = request.body as ResetPasswordDto;

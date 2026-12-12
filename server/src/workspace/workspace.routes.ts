@@ -46,14 +46,27 @@ import { WorkspaceService } from './workspace.service';
 import { SubmissionStatus } from './schemas/assignment-submission.schema';
 import { InvoiceStatus } from './schemas/invoice.schema';
 import { MAX_LESSON_ASSET_BYTES } from '../storage/lesson-asset';
+import {
+  accountWriteLimiter,
+  emailSendLimiter,
+  uploadLimiter,
+} from '../common/security/rate-limits';
 
 const service = new WorkspaceService(mongoose.connection);
 export const workspaceRouter = Router();
 const parseLessonAsset = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_LESSON_ASSET_BYTES },
+  limits: {
+    fileSize: MAX_LESSON_ASSET_BYTES,
+    files: 1,
+    fields: 10,
+    fieldSize: 16 * 1024,
+    parts: 12,
+  },
 }).single('file');
 
+// Every workspace route: a valid access token, then a per-account cap on writes.
+const signedIn: RequestHandler[] = [authenticate, accountWriteLimiter];
 const teacherOnly = requireRoles(UserRole.TEACHER);
 const parentOnly = requireRoles(UserRole.PARENT);
 
@@ -144,7 +157,7 @@ function route(
 ) {
   workspaceRouter.get(
     path,
-    authenticate,
+    signedIn,
     roles,
     asyncHandler(async (request, response) => {
       response.json(await handler(request));
@@ -154,7 +167,7 @@ function route(
 
 workspaceRouter.get(
   '/teacher/dashboard',
-  authenticate,
+  signedIn,
   teacherOnly,
   asyncHandler(async (req, res) => {
     res.json(await service.teacherOverview(user(req)));
@@ -165,7 +178,7 @@ route('/teacher/profile', teacherOnly, (req) =>
 );
 workspaceRouter.patch(
   '/teacher/profile',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(UpdateTeacherProfileDto),
   asyncHandler(async (req, res) => {
@@ -179,7 +192,7 @@ workspaceRouter.patch(
 );
 workspaceRouter.post(
   '/teacher/onboarding/complete',
-  authenticate,
+  signedIn,
   teacherOnly,
   asyncHandler(async (req, res) => {
     res.json(await service.completeTeacherOnboarding(user(req)));
@@ -187,7 +200,7 @@ workspaceRouter.post(
 );
 workspaceRouter.get(
   '/parent/dashboard',
-  authenticate,
+  signedIn,
   parentOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -204,8 +217,9 @@ route('/teacher/students', teacherOnly, (req) =>
 );
 workspaceRouter.post(
   '/teacher/students',
-  authenticate,
+  signedIn,
   teacherOnly,
+  emailSendLimiter,
   validateBody(CreateStudentDto),
   asyncHandler(async (req, res) => {
     res
@@ -220,8 +234,9 @@ workspaceRouter.post(
 );
 workspaceRouter.post(
   '/teacher/students/:childId/resend-invitation',
-  authenticate,
+  signedIn,
   teacherOnly,
+  emailSendLimiter,
   asyncHandler(async (req, res) => {
     res.json(
       await service.resendParentInvitation(user(req), param(req, 'childId')),
@@ -230,7 +245,7 @@ workspaceRouter.post(
 );
 workspaceRouter.delete(
   '/teacher/students/:childId',
-  authenticate,
+  signedIn,
   teacherOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -244,7 +259,7 @@ route('/parent/children', parentOnly, (req) =>
 );
 workspaceRouter.post(
   '/parent/children',
-  authenticate,
+  signedIn,
   parentOnly,
   validateBody(CreateChildDto),
   asyncHandler(async (req, res) => {
@@ -257,7 +272,7 @@ workspaceRouter.post(
 );
 workspaceRouter.patch(
   '/parent/children/:childId',
-  authenticate,
+  signedIn,
   parentOnly,
   validateBody(UpdateChildDto),
   asyncHandler(async (req, res) => {
@@ -272,7 +287,7 @@ workspaceRouter.patch(
 );
 workspaceRouter.delete(
   '/parent/children/:childId',
-  authenticate,
+  signedIn,
   parentOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -285,7 +300,7 @@ route('/parent/children/:childId/teachers', parentOnly, (req) =>
 );
 workspaceRouter.post(
   '/parent/children/:childId/teachers',
-  authenticate,
+  signedIn,
   parentOnly,
   validateBody(LinkTeacherDto),
   asyncHandler(async (req, res) => {
@@ -302,7 +317,7 @@ workspaceRouter.post(
 );
 workspaceRouter.delete(
   '/parent/children/:childId/teachers/:teacherId',
-  authenticate,
+  signedIn,
   parentOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -320,7 +335,7 @@ route('/teacher/courses', teacherOnly, (req) =>
 );
 workspaceRouter.post(
   '/teacher/courses',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(CreateCourseDto),
   asyncHandler(async (req, res) => {
@@ -331,7 +346,7 @@ workspaceRouter.post(
 );
 workspaceRouter.patch(
   '/teacher/courses/:courseId',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(UpdateCourseDto),
   asyncHandler(async (req, res) => {
@@ -346,7 +361,7 @@ workspaceRouter.patch(
 );
 workspaceRouter.delete(
   '/teacher/courses/:courseId',
-  authenticate,
+  signedIn,
   teacherOnly,
   asyncHandler(async (req, res) => {
     res.json(await service.archiveCourse(user(req), param(req, 'courseId')));
@@ -370,7 +385,7 @@ route('/parent/courses/:courseId/curriculum', parentOnly, (req) =>
 );
 workspaceRouter.post(
   '/teacher/children/:childId/enrollments',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(EnrollChildDto),
   asyncHandler(async (req, res) => {
@@ -388,7 +403,7 @@ workspaceRouter.post(
 
 workspaceRouter.post(
   '/teacher/courses/:courseId/modules',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(CreateModuleDto),
   asyncHandler(async (req, res) => {
@@ -405,7 +420,7 @@ workspaceRouter.post(
 );
 workspaceRouter.post(
   '/teacher/modules/:moduleId/lessons',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(CreateLessonDto),
   asyncHandler(async (req, res) => {
@@ -422,7 +437,7 @@ workspaceRouter.post(
 );
 workspaceRouter.patch(
   '/teacher/lessons/:lessonId',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(UpdateLessonDto),
   asyncHandler(async (req, res) => {
@@ -437,7 +452,7 @@ workspaceRouter.patch(
 );
 workspaceRouter.post(
   '/teacher/lessons/:lessonId/resources',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(CreateResourceDto),
   asyncHandler(async (req, res) => {
@@ -454,8 +469,9 @@ workspaceRouter.post(
 );
 workspaceRouter.post(
   '/teacher/lessons/:lessonId/assets',
-  authenticate,
+  signedIn,
   teacherOnly,
+  uploadLimiter,
   lessonAssetUpload,
   validateBody(UploadLessonAssetDto),
   asyncHandler(async (req, res) => {
@@ -478,7 +494,7 @@ route('/teacher/availability', teacherOnly, (req) =>
 );
 workspaceRouter.post(
   '/teacher/availability',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(CreateAvailabilityDto),
   asyncHandler(async (req, res) => {
@@ -494,7 +510,7 @@ workspaceRouter.post(
 );
 workspaceRouter.delete(
   '/teacher/availability/:slotId',
-  authenticate,
+  signedIn,
   teacherOnly,
   asyncHandler(async (req, res) => {
     res.json(await service.removeAvailability(user(req), param(req, 'slotId')));
@@ -503,7 +519,7 @@ workspaceRouter.delete(
 
 workspaceRouter.get(
   '/teacher/classes',
-  authenticate,
+  signedIn,
   teacherOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -520,7 +536,7 @@ workspaceRouter.get(
 );
 workspaceRouter.post(
   '/teacher/classes',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(CreateClassDto),
   asyncHandler(async (req, res) => {
@@ -533,7 +549,7 @@ workspaceRouter.post(
 );
 workspaceRouter.patch(
   '/teacher/classes/:classId',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(UpdateClassDto),
   asyncHandler(async (req, res) => {
@@ -548,7 +564,7 @@ workspaceRouter.patch(
 );
 workspaceRouter.get(
   '/parent/classes',
-  authenticate,
+  signedIn,
   parentOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -566,7 +582,7 @@ workspaceRouter.get(
 );
 workspaceRouter.get(
   '/parent/booking-slots',
-  authenticate,
+  signedIn,
   parentOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -581,7 +597,7 @@ workspaceRouter.get(
 );
 workspaceRouter.post(
   '/parent/classes',
-  authenticate,
+  signedIn,
   parentOnly,
   validateBody(BookClassDto),
   asyncHandler(async (req, res) => {
@@ -592,7 +608,7 @@ workspaceRouter.post(
 );
 workspaceRouter.delete(
   '/parent/classes/:classId',
-  authenticate,
+  signedIn,
   parentOnly,
   asyncHandler(async (req, res) => {
     res.json(await service.cancelParentClass(user(req), param(req, 'classId')));
@@ -601,7 +617,7 @@ workspaceRouter.delete(
 
 workspaceRouter.get(
   '/teacher/assignments',
-  authenticate,
+  signedIn,
   teacherOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -614,7 +630,7 @@ workspaceRouter.get(
 );
 workspaceRouter.post(
   '/teacher/assignments',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(CreateAssignmentDto),
   asyncHandler(async (req, res) => {
@@ -630,7 +646,7 @@ workspaceRouter.post(
 );
 workspaceRouter.get(
   '/parent/homework',
-  authenticate,
+  signedIn,
   parentOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -644,7 +660,7 @@ workspaceRouter.get(
 );
 workspaceRouter.post(
   '/parent/assignments/:assignmentId/submissions',
-  authenticate,
+  signedIn,
   parentOnly,
   validateBody(SubmitAssignmentDto),
   asyncHandler(async (req, res) => {
@@ -663,7 +679,7 @@ workspaceRouter.post(
 );
 workspaceRouter.get(
   '/teacher/review-work',
-  authenticate,
+  signedIn,
   teacherOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -676,7 +692,7 @@ workspaceRouter.get(
 );
 workspaceRouter.patch(
   '/teacher/submissions/:submissionId',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(EvaluateSubmissionDto),
   asyncHandler(async (req, res) => {
@@ -694,7 +710,7 @@ workspaceRouter.patch(
 
 workspaceRouter.get(
   '/teacher/quizzes',
-  authenticate,
+  signedIn,
   teacherOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -704,7 +720,7 @@ workspaceRouter.get(
 );
 workspaceRouter.post(
   '/teacher/quizzes',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(CreateQuizDto),
   asyncHandler(async (req, res) => {
@@ -715,7 +731,7 @@ workspaceRouter.post(
 );
 workspaceRouter.get(
   '/parent/quizzes',
-  authenticate,
+  signedIn,
   parentOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -728,7 +744,7 @@ workspaceRouter.get(
 );
 workspaceRouter.post(
   '/parent/quizzes/:quizId/attempts',
-  authenticate,
+  signedIn,
   parentOnly,
   validateBody(SubmitQuizDto),
   asyncHandler(async (req, res) => {
@@ -768,7 +784,7 @@ route('/teacher/invoices', teacherOnly, (req) =>
 );
 workspaceRouter.patch(
   '/teacher/invoices/:invoiceId',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(UpdateInvoiceStatusDto),
   asyncHandler(async (req, res) => {
@@ -787,7 +803,7 @@ workspaceRouter.patch(
 );
 workspaceRouter.get(
   '/teacher/payments',
-  authenticate,
+  signedIn,
   teacherOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -801,7 +817,7 @@ workspaceRouter.get(
 );
 workspaceRouter.patch(
   '/teacher/payments/:paymentId',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(MarkPaymentDto),
   asyncHandler(async (req, res) => {
@@ -816,7 +832,7 @@ workspaceRouter.patch(
 );
 workspaceRouter.get(
   '/teacher/announcements',
-  authenticate,
+  signedIn,
   teacherOnly,
   asyncHandler(async (req, res) => {
     res.json(
@@ -829,7 +845,7 @@ workspaceRouter.get(
 );
 workspaceRouter.post(
   '/teacher/announcements',
-  authenticate,
+  signedIn,
   teacherOnly,
   validateBody(CreateAnnouncementDto),
   asyncHandler(async (req, res) => {

@@ -28,6 +28,7 @@ import {
   idOf,
   usePortalActions,
   valueText,
+  safeHref,
 } from './portal-utils'
 
 interface Props {
@@ -471,7 +472,7 @@ function ParentMaterials(props: Props) {
               <strong>{valueText(resource.title)}</strong>
               <span>{valueText(asObject(resource.course).title)} · {valueText(asObject(resource.lesson).title)} · {valueText(resource.type)}</span>
             </div>
-            <a className="portal-button-link" href={valueText(resource.url, '#')} target="_blank" rel="noreferrer">Open</a>
+            <a className="portal-button-link" href={safeHref(resource.url)} target="_blank" rel="noreferrer">Open</a>
           </article>
         ))}
       </div>

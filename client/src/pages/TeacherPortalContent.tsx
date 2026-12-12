@@ -45,6 +45,7 @@ import {
   idOf,
   usePortalActions,
   valueText,
+  safeHref,
 } from './portal-utils'
 import type { ApiObject } from './portal-utils'
 
@@ -609,7 +610,7 @@ function CourseCurriculum({
                   <summary>Resources ({asArray(lesson.resources).length})</summary>
                   <div className="portal-class-resource-list">
                     {asArray(lesson.resources).map((resource) => (
-                      <a key={idOf(resource)} href={valueText(resource.url, '#')} target="_blank" rel="noreferrer">
+                      <a key={idOf(resource)} href={safeHref(resource.url)} target="_blank" rel="noreferrer">
                         {valueText(resource.title)} ({valueText(resource.type)})
                       </a>
                     ))}
@@ -697,7 +698,7 @@ function CourseCurriculum({
             {asArray(lessonEditor.lesson?.resources)
               .filter((resource) => ['PDF', 'PPT', 'DOCUMENT'].includes(valueText(resource.type)))
               .map((resource) => (
-                <a key={idOf(resource)} href={valueText(resource.url, '#')} target="_blank" rel="noreferrer">
+                <a key={idOf(resource)} href={safeHref(resource.url)} target="_blank" rel="noreferrer">
                   Current slides: {valueText(resource.title)}
                 </a>
               ))}
@@ -709,10 +710,10 @@ function CourseCurriculum({
               accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
             />
             {typeof lessonEditor.lesson?.expectedImageUrl === 'string' && (
-              <a className="portal-expected-image-link" href={lessonEditor.lesson.expectedImageUrl} target="_blank" rel="noreferrer">
+              <a className="portal-expected-image-link" href={safeHref(lessonEditor.lesson.expectedImageUrl)} target="_blank" rel="noreferrer">
                 <img
                   className="portal-expected-image"
-                  src={lessonEditor.lesson.expectedImageUrl}
+                  src={safeHref(lessonEditor.lesson.expectedImageUrl, '')}
                   alt="Current expected result"
                 />
               </a>
