@@ -237,6 +237,7 @@
 .live-timeline { padding: 32px max(20px, calc((100% - 1100px) / 2)); }
 .live-timeline-header { display: grid; gap: 8px; margin-bottom: 24px; }
 .live-timeline-grid { display: grid; grid-template-columns: minmax(260px, 360px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.live-timeline-grid.is-single { grid-template-columns: minmax(0, 1fr); max-width: 760px; }
 .live-timeline-side { display: grid; gap: 16px; }
 .live-card { display: grid; gap: 10px; padding: 18px; border: 1px solid var(--live-border); border-radius: 14px; background: var(--live-panel); }
 .live-card h2 { display: flex; justify-content: space-between; margin: 0; font-size: 16px; }
@@ -263,3 +264,6 @@
   .live-timeline-grid { grid-template-columns: minmax(0, 1fr); }
   .live-controls-divider { display: none; }
 }
+.live-prepared-preview { padding: 10px 12px; border: 1px solid var(--live-border); border-radius: 10px; background: var(--live-bg); font-size: 13px; max-height: 160px; overflow: auto; }
+.live-prepared-preview p { margin: 0; }
+.live-form select { width: 100%; padding: 8px 10px; border: 1px solid var(--live-border); border-radius: 10px; color: var(--live-text); background: var(--live-bg); font: inherit; font-size: 14px; }

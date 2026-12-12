@@ -1,7 +1,12 @@
 import { Check, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { getErrorMessage } from '../lib/api-error'
-import { useCreateAssignmentMutation } from '../store/api'
+import {
+  useAssignLiveWorkMutation,
+  useCreateAssignmentMutation,
+  useGetLivePreparedWorkQuery,
+  type PreparedWork,
+} from '../store/api'
 import type { AgendaItem } from './live-types'
 
 interface Props {
@@ -10,7 +15,7 @@ interface Props {
   onSaveAgenda: (items: AgendaItem[]) => Promise<void>
   initialNotes: string
   onSaveNotes: (text: string) => Promise<void>
-  homework: { courseId: string; lessonId?: string; childId: string; lessonTitle?: string; instructions?: string }
+  homework: { classId: string; courseId: string; lessonId?: string; childId: string; lessonTitle?: string; instructions?: string }
 }
 
 function newId() {
@@ -111,49 +116,123 @@ function inAWeek() {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-export function HomeworkSection({ courseId, lessonId, childId, lessonTitle, instructions }: Props['homework']) {
-  const [title, setTitle] = useState(lessonTitle ? `Homework: ${lessonTitle}` : '')
-  const [body, setBody] = useState(instructions ?? '')
+const WRITE_NEW = 'new'
+
+/**
+ * Homework at the end of class. Teachers prepare homework and assessments for each class ahead of time
+ * (in the course's class editor); here they pick one, set the due date and assign it to this student.
+ * Writing a one-off homework is still possible.
+ */
+export function HomeworkSection({ classId, courseId, lessonId, childId, lessonTitle, instructions }: Props['homework']) {
+  const prepared = useGetLivePreparedWorkQuery(classId, { skip: !classId })
+  const [assignWork, assigning] = useAssignLiveWorkMutation()
+  const [createAssignment, creating] = useCreateAssignmentMutation()
+  const [choice, setChoice] = useState('')
+  const [title, setTitle] = useState('')
+  const [body, setBody] = useState('')
   const [dueAt, setDueAt] = useState(inAWeek)
-  const [createAssignment, result] = useCreateAssignmentMutation()
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
-  // Fill in the lesson's homework once it loads, unless the teacher already typed something.
-  useEffect(() => {
-    if (lessonTitle) setTitle((current) => current || `Homework: ${lessonTitle}`)
-    if (instructions) setBody((current) => current || instructions)
-  }, [instructions, lessonTitle])
+  const items = prepared.data?.items ?? []
+  const classLessonId = prepared.data?.lessonId ?? lessonId ?? null
+  const forThisClass = items.filter((item) => item.lessonId && item.lessonId === classLessonId)
+  const otherClasses = items.filter((item) => !item.lessonId || item.lessonId !== classLessonId)
+  const firstOpen = forThisClass.find((item) => !item.assignedAt) ?? otherClasses.find((item) => !item.assignedAt)
+  const value = choice || (prepared.isSuccess ? (firstOpen ? keyOf(firstOpen) : WRITE_NEW) : '')
+  const selected = items.find((item) => keyOf(item) === value) ?? null
+  const writingNew = value === WRITE_NEW
+  const busy = assigning.isLoading || creating.isLoading
+
+  const pick = (next: string) => {
+    setChoice(next)
+    setMessage(null)
+    if (next === WRITE_NEW) {
+      setTitle((current) => current || (lessonTitle ? `Homework: ${lessonTitle}` : ''))
+      setBody((current) => current || instructions || '')
+    }
+  }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     setMessage(null)
+    const due = dueAt ? new Date(dueAt).toISOString() : undefined
     try {
-      await createAssignment({
-        courseId,
-        lessonId,
-        targetChildIds: [childId],
-        title: title.trim(),
-        instructions: body.trim(),
-        dueAt: dueAt ? new Date(dueAt).toISOString() : undefined,
-      }).unwrap()
-      setMessage({ kind: 'ok', text: 'Homework assigned. It’s in the student’s portal now.' })
+      if (writingNew) {
+        await createAssignment({ courseId, lessonId, targetChildIds: [childId], title: title.trim(), instructions: body.trim(), dueAt: due }).unwrap()
+        setMessage({ kind: 'ok', text: 'Homework assigned. It’s in the student’s portal now.' })
+        return
+      }
+      if (!selected) return
+      await assignWork({ classId, kind: selected.kind, templateId: selected.id, dueAt: due }).unwrap()
+      setChoice('')
+      setMessage({
+        kind: 'ok',
+        text: `${selected.kind === 'HOMEWORK' ? 'Homework' : 'Assessment'} “${selected.title}” assigned. It’s in the student’s portal now.`,
+      })
     } catch (cause) {
-      setMessage({ kind: 'error', text: getErrorMessage(cause, 'The homework could not be assigned.') })
+      setMessage({ kind: 'error', text: getErrorMessage(cause, 'This could not be assigned. Try again.') })
     }
   }
+
+  const option = (item: PreparedWork) => (
+    <option key={keyOf(item)} value={keyOf(item)} disabled={Boolean(item.assignedAt)}>
+      {item.kind === 'HOMEWORK' ? 'Homework' : 'Assessment'}: {item.title}
+      {item.kind === 'ASSESSMENT' && item.questionCount ? ` (${item.questionCount} question${item.questionCount === 1 ? '' : 's'})` : ''}
+      {item.assignedAt ? ' · already assigned' : ''}
+    </option>
+  )
 
   return (
     <section>
       <h3>Assign homework</h3>
-      <form className="live-form" onSubmit={(event) => void submit(event)}>
-        <label>Title<input value={title} onChange={(event) => setTitle(event.target.value)} minLength={2} maxLength={160} required /></label>
-        <label>Instructions<textarea value={body} onChange={(event) => setBody(event.target.value)} rows={4} maxLength={8_000} required /></label>
-        <label>Due<input type="datetime-local" value={dueAt} onChange={(event) => setDueAt(event.target.value)} /></label>
-        <button type="submit" className="live-button" disabled={result.isLoading || title.trim().length < 2 || !body.trim()}>
-          {result.isLoading ? 'Assigning…' : 'Assign homework'}
-        </button>
-      </form>
+      {prepared.isLoading && <p className="live-muted">Loading prepared homework…</p>}
+      {prepared.isError && <p className="live-error">{getErrorMessage(prepared.error, 'Prepared homework could not be loaded.')}</p>}
+      {prepared.isSuccess && (
+        <form className="live-form" onSubmit={(event) => void submit(event)}>
+          <label>Homework or assessment
+            <select value={value} onChange={(event) => pick(event.target.value)}>
+              {forThisClass.length > 0 && (
+                <optgroup label={`This class${lessonTitle ? `: ${lessonTitle}` : ''}`}>{forThisClass.map(option)}</optgroup>
+              )}
+              {otherClasses.length > 0 && (
+                <optgroup label="Other classes in this course">{otherClasses.map(option)}</optgroup>
+              )}
+              <option value={WRITE_NEW}>Write a new homework…</option>
+            </select>
+          </label>
+          {items.length === 0 && (
+            <p className="live-muted">
+              Nothing is prepared for this course yet. You can add homework and assessments to each class in the course editor, then pick them here.
+            </p>
+          )}
+          {selected && (
+            <div className="live-prepared-preview">
+              {selected.kind === 'HOMEWORK'
+                ? <p className="live-pre">{selected.instructions}</p>
+                : <p>A quiz with {selected.questionCount} question{selected.questionCount === 1 ? '' : 's'}. It’s marked automatically.</p>}
+            </div>
+          )}
+          {writingNew && (
+            <>
+              <label>Title<input value={title} onChange={(event) => setTitle(event.target.value)} minLength={2} maxLength={160} required /></label>
+              <label>Instructions<textarea value={body} onChange={(event) => setBody(event.target.value)} rows={4} maxLength={8_000} required /></label>
+            </>
+          )}
+          <label>Due<input type="datetime-local" value={dueAt} onChange={(event) => setDueAt(event.target.value)} /></label>
+          <button
+            type="submit"
+            className="live-button"
+            disabled={busy || (writingNew ? title.trim().length < 2 || !body.trim() : !selected || Boolean(selected.assignedAt))}
+          >
+            {busy ? 'Assigning…' : selected?.kind === 'ASSESSMENT' ? 'Assign assessment' : 'Assign homework'}
+          </button>
+        </form>
+      )}
       {message && <p className={message.kind === 'ok' ? 'live-notice' : 'live-error'} role="status">{message.text}</p>}
     </section>
   )
+}
+
+function keyOf(item: PreparedWork) {
+  return `${item.kind}:${item.id}`
 }

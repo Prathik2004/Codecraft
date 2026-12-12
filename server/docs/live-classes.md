@@ -48,8 +48,14 @@ explains how it works and how to deploy it.
   editor or give control to the teacher, and the student can take it back at any time.
 - **Lesson panel.** `GET /api/v1/live/classes/:id/lesson` returns the course's lessons and the chosen
   lesson's resources with short-lived signed URLs. "Show to student" opens the same file on their side.
-- **Homework.** The wrap-up and the plan panel create an assignment for the class's lesson and child
-  through the normal `POST /api/v1/teacher/assignments`.
+- **Homework and assessments.** Teachers prepare as many as they like for each class in the course
+  editor ("Homework for after class" and "Assessments for after class"). These are saved as templates
+  (`isTemplate: true` on assignments and quizzes) that parents never see. At the end of a live class
+  the teacher picks one from a dropdown (this class's first, then the rest of the course) and assigns
+  it with a due date. Assigning copies it to that child only (`targetChildIds`, `sourceTemplateId`,
+  `classSessionId`), so the same template works for every student, and it can't be assigned twice to
+  the same child. Writing a one-off homework is still possible. Quizzes made before this change stay
+  visible to the whole course.
 - **Timer and agenda.** The timer counts down to the scheduled end and opens the plan panel 5 minutes
   before. The agenda and teacher-only notes are saved to `liveclassrecords`.
 - **Focus check.** When the student's tab is hidden, only the teacher sees "switched to another tab".
@@ -65,8 +71,10 @@ explains how it works and how to deploy it.
   bandwidth) and shows "your network is weak" before a call breaks.
 - **Whiteboard pictures.** The board is saved as an image (`livewhiteboardsnapshots`, up to 20 per class)
   when the teacher clears it and when the class ends.
-- **Timeline.** `/live/<id>/timeline` shows joins and leaves, focus changes, chat, captions, notes,
-  agenda, final code and whiteboard pictures. It's linked from the class dialog after the class.
+- **Timeline.** `/live/<id>/timeline`, linked from the class dialog after the class. Teachers see
+  everything: joins and leaves, tab switches, chat, captions, notes, agenda, final code and whiteboard
+  pictures. Parents (and so students) get only the chat and transcript; the server doesn't send them
+  the rest.
 
 ## Endpoints and events
 
@@ -78,7 +86,10 @@ explains how it works and how to deploy it.
 | socket `signal` `{ to, description?, candidate? }` | Relayed only to someone in the same room |
 | `GET /api/v1/live/classes/:classId/lesson?lessonId=` | Course lessons and the lesson's materials with signed URLs |
 | `POST /api/v1/live/classes/:classId/whiteboard-snapshots` | Save a board picture (teacher) |
-| `GET /api/v1/live/classes/:classId/timeline` | Everything saved for the class |
+| `GET /api/v1/live/classes/:classId/timeline` | Everything saved for the class (teacher); chat and transcript only (parent) |
+| `GET /api/v1/live/classes/:classId/prepared-work` | Prepared homework and assessments for the course, and which this child already has (teacher) |
+| `POST /api/v1/live/classes/:classId/assign-work` | `{ kind: HOMEWORK \| ASSESSMENT, templateId, dueAt? }` assigns one to the class's child (teacher) |
+| `GET /api/v1/teacher/lessons/:lessonId/prepared-work`, `DELETE /api/v1/teacher/prepared-work/:kind/:id` | Course editor: list and remove prepared work. Create it with `isTemplate: true` on `POST /teacher/assignments` or `/teacher/quizzes` |
 | socket `join` `{ classId, observe? }` | Also returns `code`, `codeMode`, `agenda`, `presented`, `captions`, and `notes` for the teacher. `observe` is parents only |
 | socket `media-state`, `chat`, `whiteboard`, `recording`, `end-class`, `leave` | Room features. `recording`, `end-class` and clearing the whiteboard are teacher-only |
 | socket `code-update`, `code-awareness`, `code-mode`, `code-request-control`, `code-control-declined`, `code-run` | Shared editor |

@@ -11,7 +11,7 @@ function time(value: string) {
 
 type Entry = { at: string; kind: 'event' | 'chat' | 'caption' | 'whiteboard'; text: string; who?: string; image?: string }
 
-const EVENT_TEXT: Record<LiveTimeline['events'][number]['type'], string> = {
+const EVENT_TEXT: Record<NonNullable<LiveTimeline['events']>[number]['type'], string> = {
   JOINED: 'joined the class',
   LEFT: 'left the class',
   FOCUS_LOST: 'switched to another tab',
@@ -25,8 +25,9 @@ function whoFor(role: string, data: LiveTimeline) {
 }
 
 /**
- * Everything a class left behind: when people came and went, chat, captions, notes, the agenda, the
- * code written together and whiteboard pictures.
+ * Everything a class left behind. Teachers see when people came and went, tab switches, notes, the
+ * agenda, the code written together and whiteboard pictures. Parents and students see only the chat
+ * and the transcript (the server sends nothing else to them).
  */
 export function LiveTimelinePage({ role }: { role: 'TEACHER' | 'PARENT' }) {
   const { classId = '' } = useParams()
@@ -38,10 +39,10 @@ export function LiveTimelinePage({ role }: { role: 'TEACHER' | 'PARENT' }) {
   const entries = useMemo<Entry[]>(() => {
     if (!data) return []
     const all: Entry[] = [
-      ...data.events.map((event) => ({ at: event.at, kind: 'event' as const, who: whoFor(event.role, data), text: EVENT_TEXT[event.type] })),
+      ...(data.events ?? []).map((event) => ({ at: event.at, kind: 'event' as const, who: whoFor(event.role, data), text: EVENT_TEXT[event.type] })),
       ...data.chat.map((message) => ({ at: message.sentAt, kind: 'chat' as const, who: message.senderName, text: message.text })),
       ...data.transcript.map((line) => ({ at: line.at, kind: 'caption' as const, who: line.speakerName, text: line.text })),
-      ...data.whiteboards.map((board) => ({ at: board.takenAt, kind: 'whiteboard' as const, text: board.reason === 'CLEARED' ? 'Whiteboard before it was cleared' : 'Whiteboard at the end of class', image: board.image })),
+      ...(data.whiteboards ?? []).map((board) => ({ at: board.takenAt, kind: 'whiteboard' as const, text: board.reason === 'CLEARED' ? 'Whiteboard before it was cleared' : 'Whiteboard at the end of class', image: board.image })),
     ]
     return all.sort((a, b) => a.at.localeCompare(b.at))
   }, [data])
@@ -58,9 +59,10 @@ export function LiveTimelinePage({ role }: { role: 'TEACHER' | 'PARENT' }) {
   }
 
   const shown = entries.filter((entry) => filter === 'all' || entry.kind === filter)
-  const attendanceText = data.attendance.firstJoinedAt
+  const attendanceText = data.attendance?.firstJoinedAt
     ? `${data.studentName} joined at ${time(data.attendance.firstJoinedAt)} and was in class for ${data.attendance.minutesInClass} min.`
     : `${data.studentName} didn’t join the live room.`
+  const agenda = data.agenda ?? []
 
   return (
     <div className="live-page live-timeline">
@@ -71,8 +73,8 @@ export function LiveTimelinePage({ role }: { role: 'TEACHER' | 'PARENT' }) {
         <p>{new Date(data.classSession.scheduledAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · {data.teacherName} with {data.studentName}</p>
       </header>
 
-      <div className="live-timeline-grid">
-        <div className="live-timeline-side">
+      <div className={data.restricted ? 'live-timeline-grid is-single' : 'live-timeline-grid'}>
+        {!data.restricted && <div className="live-timeline-side">
           <section className="live-card">
             <h2>Attendance</h2>
             <p>{attendanceText}</p>
@@ -81,11 +83,11 @@ export function LiveTimelinePage({ role }: { role: 'TEACHER' | 'PARENT' }) {
             <h2>Teacher’s notes</h2>
             {data.notes ? <p className="live-pre">{data.notes}</p> : <p className="live-muted">No notes for this class.</p>}
           </section>
-          {data.agenda.length > 0 && (
+          {agenda.length > 0 && (
             <section className="live-card">
               <h2>Agenda</h2>
               <ul className="live-agenda is-static">
-                {data.agenda.map((item) => <li key={item.id} className={item.done ? 'is-done' : ''}>{item.done ? '✓' : '○'} {item.text}</li>)}
+                {agenda.map((item) => <li key={item.id} className={item.done ? 'is-done' : ''}>{item.done ? '✓' : '○'} {item.text}</li>)}
               </ul>
             </section>
           )}
@@ -95,11 +97,11 @@ export function LiveTimelinePage({ role }: { role: 'TEACHER' | 'PARENT' }) {
               <pre className="live-timeline-code">{data.code}</pre>
             </section>
           )}
-        </div>
+        </div>}
 
         <section className="live-card live-timeline-feed">
           <div className="live-timeline-feed-header">
-            <h2>What happened</h2>
+            <h2>{data.restricted ? 'Chat and transcript' : 'What happened'}</h2>
             <div className="live-segmented" role="group" aria-label="Show">
               {(['all', 'chat', 'caption'] as const).map((value) => (
                 <button key={value} type="button" aria-pressed={filter === value} className={filter === value ? 'is-active' : ''} onClick={() => setFilter(value)}>

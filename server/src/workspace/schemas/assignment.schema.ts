@@ -13,6 +13,11 @@ export interface Assignment {
   maxScore: number;
   dueAt?: Date;
   isActive: boolean;
+  /** Prepared ahead for a class (lesson). Parents never see it; assigning copies it to the child. */
+  isTemplate: boolean;
+  /** On an assigned copy: the prepared homework it came from, and the live class it was assigned in. */
+  sourceTemplateId?: string;
+  classSessionId?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -45,6 +50,9 @@ export const AssignmentSchema = new Schema<Assignment>(
     },
     dueAt: { type: Date },
     isActive: { type: Boolean, default: true },
+    isTemplate: { type: Boolean, default: false },
+    sourceTemplateId: { type: String, ref: 'Assignment' },
+    classSessionId: { type: String, ref: 'ClassSession' },
   },
   { timestamps: true },
 );
@@ -59,4 +67,6 @@ AssignmentSchema.index({
   isTargeted: 1,
   targetChildIds: 1,
 });
+AssignmentSchema.index({ teacherId: 1, courseId: 1, isTemplate: 1 });
+AssignmentSchema.index({ sourceTemplateId: 1, targetChildIds: 1 });
 AssignmentSchema.plugin(auditPlugin);

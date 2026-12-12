@@ -23,6 +23,12 @@ import {
 import { S3Storage } from '../storage/s3-storage';
 import { UserRole } from '../users/schemas/user.schema';
 import { ClassSessionStatus } from '../workspace/schemas/class-session.schema';
+import {
+  assignPreparedWork,
+  listPreparedWork,
+  parseDueAt,
+  parseWorkKind,
+} from './class-work';
 import { buildIceServers } from './ice-servers';
 import { suggestAttendance } from './live-attendance';
 import { resolveLiveAccess, type LiveAccess } from './live-access';
@@ -289,8 +295,9 @@ liveRouter.post(
 );
 
 /**
- * Everything the class left behind, in one place: who joined when, chat, captions, the teacher's
- * notes and agenda, the code written together and whiteboard pictures. Teacher and parent only.
+ * Everything the class left behind. The teacher sees it all: who joined when, tab switches, notes,
+ * agenda, the code written together and whiteboard pictures. The parent's (and so the student's)
+ * view is only the chat and the transcript; the rest is not even read for them.
  */
 liveRouter.get(
   '/classes/:classId/timeline',
@@ -298,58 +305,36 @@ liveRouter.get(
   asyncHandler(async (req, res) => {
     const access = await resolveLiveAccess(userOf(req), classIdOf(req));
     const classSessionId = access.classSession.id;
-    const [events, chat, transcript, record, snapshots, teacher, child] =
-      await Promise.all([
-        LiveSessionEventModel.find({ classSessionId })
-          .select('role type at')
-          .sort({ at: 1 })
-          .limit(2_000)
-          .lean()
-          .exec(),
-        LiveChatMessageModel.find({ classSessionId })
-          .select('userId senderName role text createdAt')
-          .sort({ createdAt: 1 })
-          .limit(1_000)
-          .lean()
-          .exec(),
-        LiveTranscriptLineModel.find({ classSessionId })
-          .select('speakerName role text at')
-          .sort({ at: 1 })
-          .limit(5_000)
-          .lean()
-          .exec(),
-        LiveClassRecordModel.findOne({ classSessionId })
-          .select('notes agenda finalCode codeLanguage')
-          .lean()
-          .exec(),
-        LiveWhiteboardSnapshotModel.find({ classSessionId })
-          .select('image reason takenAt')
-          .sort({ takenAt: 1 })
-          .limit(MAX_SNAPSHOTS_PER_CLASS)
-          .lean()
-          .exec(),
-        TeacherModel.findById(access.classSession.teacherId)
-          .select('name')
-          .lean()
-          .exec(),
-        ChildModel.findById(access.classSession.childId)
-          .select('firstName lastName')
-          .lean()
-          .exec(),
-      ]);
-    res.json({
+    const isTeacher = access.role === LiveParticipantRole.TEACHER;
+    const [chat, transcript, teacher, child] = await Promise.all([
+      LiveChatMessageModel.find({ classSessionId })
+        .select('userId senderName role text createdAt')
+        .sort({ createdAt: 1 })
+        .limit(1_000)
+        .lean()
+        .exec(),
+      LiveTranscriptLineModel.find({ classSessionId })
+        .select('speakerName role text at')
+        .sort({ at: 1 })
+        .limit(5_000)
+        .lean()
+        .exec(),
+      TeacherModel.findById(access.classSession.teacherId)
+        .select('name')
+        .lean()
+        .exec(),
+      ChildModel.findById(access.classSession.childId)
+        .select('firstName lastName')
+        .lean()
+        .exec(),
+    ]);
+    const shared = {
       role: access.role,
       classSession: access.classSession,
       teacherName: teacher?.name ?? 'Teacher',
       studentName: child
         ? `${child.firstName} ${child.lastName}`.trim()
         : 'Student',
-      attendance: suggestAttendance(events, access.classSession.scheduledAt),
-      events: events.map((event) => ({
-        role: event.role,
-        type: event.type,
-        at: event.at,
-      })),
       chat: chat.map((message) => ({
         id: String(message._id),
         senderName: message.senderName,
@@ -364,6 +349,38 @@ liveRouter.get(
         text: line.text,
         at: line.at,
       })),
+    };
+    if (!isTeacher) {
+      res.json({ ...shared, restricted: true });
+      return;
+    }
+    const [events, record, snapshots] = await Promise.all([
+      LiveSessionEventModel.find({ classSessionId })
+        .select('role type at')
+        .sort({ at: 1 })
+        .limit(2_000)
+        .lean()
+        .exec(),
+      LiveClassRecordModel.findOne({ classSessionId })
+        .select('notes agenda finalCode codeLanguage')
+        .lean()
+        .exec(),
+      LiveWhiteboardSnapshotModel.find({ classSessionId })
+        .select('image reason takenAt')
+        .sort({ takenAt: 1 })
+        .limit(MAX_SNAPSHOTS_PER_CLASS)
+        .lean()
+        .exec(),
+    ]);
+    res.json({
+      ...shared,
+      restricted: false,
+      attendance: suggestAttendance(events, access.classSession.scheduledAt),
+      events: events.map((event) => ({
+        role: event.role,
+        type: event.type,
+        at: event.at,
+      })),
       notes: record?.notes ?? '',
       agenda: record?.agenda ?? [],
       code: record?.finalCode ?? '',
@@ -375,5 +392,50 @@ liveRouter.get(
         takenAt: snapshot.takenAt,
       })),
     });
+  }),
+);
+
+/**
+ * Homework and assessments the teacher prepared for this course, this class's lesson first, each
+ * saying whether this class's student already has it.
+ */
+liveRouter.get(
+  '/classes/:classId/prepared-work',
+  authenticate,
+  requireRoles(UserRole.TEACHER),
+  asyncHandler(async (req, res) => {
+    const access = await resolveLiveAccess(userOf(req), classIdOf(req));
+    requireTeacher(access);
+    const { teacherId, courseId, childId, lessonId } = access.classSession;
+    const items = await listPreparedWork({ teacherId, courseId, childId });
+    items.sort(
+      (a, b) =>
+        Number(b.lessonId === lessonId) - Number(a.lessonId === lessonId),
+    );
+    res.json({ lessonId: lessonId ?? null, items });
+  }),
+);
+
+/** Assigns one prepared homework or assessment to this class's student. */
+liveRouter.post(
+  '/classes/:classId/assign-work',
+  authenticate,
+  requireRoles(UserRole.TEACHER),
+  asyncHandler(async (req, res) => {
+    const access = await resolveLiveAccess(userOf(req), classIdOf(req));
+    requireTeacher(access);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const { teacherId, courseId, childId, id } = access.classSession;
+    res.status(201).json(
+      await assignPreparedWork({
+        teacherId,
+        courseId,
+        childId,
+        classSessionId: id,
+        kind: parseWorkKind(body.kind),
+        templateId: body.templateId,
+        dueAt: parseDueAt(body.dueAt),
+      }),
+    );
   }),
 );

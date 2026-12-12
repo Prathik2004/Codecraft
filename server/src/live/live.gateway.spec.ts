@@ -30,6 +30,7 @@ const classSession = {
   durationMinutes: 60,
   teacherId: 't1',
   childId: 'c1',
+  courseId: 'course-1',
 };
 
 type JoinAck = {

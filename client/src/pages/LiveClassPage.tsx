@@ -419,6 +419,7 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
   }
 
   const homework = {
+    classId,
     courseId: info.classSession.courseId,
     lessonId: lesson.data?.lesson?.id ?? info.classSession.lessonId,
     childId: info.classSession.childId,

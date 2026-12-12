@@ -88,15 +88,30 @@ export interface LiveTimeline {
   classSession: { id: string; title?: string; number?: number; scheduledAt: string; durationMinutes: number }
   teacherName: string
   studentName: string
-  attendance: LiveAttendance
-  events: { role: LiveRole; type: 'JOINED' | 'LEFT' | 'FOCUS_LOST' | 'FOCUS_BACK'; at: string }[]
+  /** Parents (and so students) get only the chat and transcript; the rest is for the teacher. */
+  restricted: boolean
+  attendance?: LiveAttendance
+  events?: { role: LiveRole; type: 'JOINED' | 'LEFT' | 'FOCUS_LOST' | 'FOCUS_BACK'; at: string }[]
   chat: { id: string; senderName: string; role: LiveRole; text: string; sentAt: string }[]
   transcript: { id: string; speakerName: string; role: LiveRole; text: string; at: string }[]
-  notes: string
-  agenda: { id: string; text: string; done: boolean }[]
-  code: string
-  codeLanguage: string | null
-  whiteboards: { id: string; image: string; reason: 'CLEARED' | 'ENDED' | 'MANUAL'; takenAt: string }[]
+  notes?: string
+  agenda?: { id: string; text: string; done: boolean }[]
+  code?: string
+  codeLanguage?: string | null
+  whiteboards?: { id: string; image: string; reason: 'CLEARED' | 'ENDED' | 'MANUAL'; takenAt: string }[]
+}
+
+/** Homework or an assessment a teacher prepared for a class, to assign after a live class. */
+export interface PreparedWork {
+  kind: 'HOMEWORK' | 'ASSESSMENT'
+  id: string
+  title: string
+  lessonId: string | null
+  lessonTitle: string | null
+  instructions?: string
+  maxScore?: number
+  questionCount?: number
+  assignedAt: string | null
 }
 
 export interface LiveAttendance {
@@ -433,13 +448,36 @@ export const api = createApi({
           body: { image, reason },
         }),
       }),
+      getLivePreparedWork: build.query<{ lessonId: string | null; items: PreparedWork[] }, string>({
+        query: (classId) => `/live/classes/${query(classId)}/prepared-work`,
+        providesTags: ['Portal'],
+        keepUnusedDataFor: 0,
+      }),
+      assignLiveWork: portalMutation<
+        { classId: string; kind: PreparedWork['kind']; templateId: string; dueAt?: string },
+        { kind: PreparedWork['kind']; id: string; title: string; dueAt: string | null }
+      >(({ classId, ...body }) => ({
+        url: `/live/classes/${query(classId)}/assign-work`,
+        method: 'POST',
+        body,
+      })),
+      getLessonPreparedWork: build.query<PreparedWork[], string>({
+        query: (lessonId) => `/teacher/lessons/${query(lessonId)}/prepared-work`,
+        providesTags: ['Portal'],
+      }),
+      removePreparedWork: portalMutation<{ kind: PreparedWork['kind']; id: string }>(({ kind, id }) => ({
+        url: `/teacher/prepared-work/${query(kind)}/${query(id)}`,
+        method: 'DELETE',
+      })),
       createAssignment: portalMutation<{
         courseId: string
         lessonId?: string
-        targetChildIds: string[]
+        targetChildIds?: string[]
         title: string
         instructions: string
+        maxScore?: number
         dueAt?: string
+        isTemplate?: boolean
       }>((body) => ({ url: '/teacher/assignments', method: 'POST', body })),
 
       updateClass: portalMutation<{ classId: string; body: Body }>(
@@ -584,6 +622,10 @@ export const {
   useGetLiveTimelineQuery,
   useSaveWhiteboardSnapshotMutation,
   useCreateAssignmentMutation,
+  useGetLivePreparedWorkQuery,
+  useAssignLiveWorkMutation,
+  useGetLessonPreparedWorkQuery,
+  useRemovePreparedWorkMutation,
   useUpdatePaymentMutation,
   useEvaluateSubmissionMutation,
   useGetParentChildrenQuery,

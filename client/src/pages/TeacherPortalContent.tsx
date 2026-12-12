@@ -7,7 +7,6 @@ import {
   useCreateCourseMutation,
   useCreateLessonMutation,
   useCreateModuleMutation,
-  useCreateQuizMutation,
   useCreateStudentMutation,
   useEnrollChildMutation,
   useEvaluateSubmissionMutation,
@@ -30,7 +29,7 @@ import {
 } from '../store/api'
 import { ActionFeedback, EmptyState, Panel, PortalDialog, QueryFeedback } from './PortalShared'
 import { FileDropzone } from '../components/FileDropzone'
-import { QuizBuilder } from '../components/QuizBuilder'
+import { PreparedWorkEditor } from '../components/PreparedWorkEditor'
 import { SessionDialog } from './SessionDialog'
 import { WeeklyClassGrid } from './WeeklyClassGrid'
 import { ListSkeleton, StatsSkeleton } from '../components/Skeleton'
@@ -498,7 +497,6 @@ function CourseCurriculum({
   const [updateLesson] = useUpdateLessonMutation()
   const [uploadLessonAsset] = useUploadLessonAssetMutation()
   const [addLessonResource] = useAddLessonResourceMutation()
-  const [createQuiz] = useCreateQuizMutation()
   useEffect(() => {
     if (
       curriculum.isLoading
@@ -739,34 +737,14 @@ function CourseCurriculum({
           </form>
           {lessonEditor.lesson && (
             <div className="portal-class-activities">
-              <section>
-                <h3>Quizzes</h3>
-                <QuizBuilder
-                  busy={actions.busy}
-                  onSubmit={async (quiz) => Boolean(await actions.execute(
-                    () => createQuiz({
-                      courseId,
-                      lessonId: idOf(lessonEditor.lesson),
-                      title: quiz.title,
-                      questions: quiz.questions,
-                    }).unwrap(),
-                    `Quiz created with ${quiz.questions.length} question${quiz.questions.length === 1 ? '' : 's'}`,
-                  ))}
-                />
-                <QueryFeedback loading={quizzes.isLoading} error={quizzes.error} />
-                {classQuizzes.length === 0
-                  ? <p className="portal-modal-hint">No quizzes for this class yet.</p>
-                  : (
-                    <div className="portal-list">
-                      {classQuizzes.map((quiz) => (
-                        <article className="portal-list-item" key={idOf(quiz)}>
-                          <div><strong>{valueText(quiz.title)}</strong></div>
-                          <span>{asArray(quiz.questions).length} question{asArray(quiz.questions).length === 1 ? '' : 's'}</span>
-                        </article>
-                      ))}
-                    </div>
-                  )}
-              </section>
+              <PreparedWorkEditor
+                courseId={courseId}
+                lessonId={idOf(lessonEditor.lesson)}
+                actions={actions}
+                sharedQuizzes={classQuizzes
+                  .filter((quiz) => quiz.isTemplate !== true)
+                  .map((quiz) => ({ id: idOf(quiz), title: valueText(quiz.title), questionCount: asArray(quiz.questions).length }))}
+              />
             </div>
           )}
         </PortalDialog>

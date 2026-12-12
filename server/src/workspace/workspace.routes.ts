@@ -1,4 +1,9 @@
 import {
+  listPreparedWork,
+  parseWorkKind,
+  removePreparedWork,
+} from '../live/class-work';
+import {
   Router,
   type NextFunction,
   type Request,
@@ -689,6 +694,34 @@ workspaceRouter.patch(
         body.feedback,
       ),
     );
+  }),
+);
+
+/** Homework and assessments prepared for one class (lesson), to assign after a live class. */
+workspaceRouter.get(
+  '/teacher/lessons/:lessonId/prepared-work',
+  authenticate,
+  teacherOnly,
+  asyncHandler(async (req, res) => {
+    res.json(
+      await listPreparedWork({
+        teacherId: user(req).id,
+        lessonId: param(req, 'lessonId'),
+      }),
+    );
+  }),
+);
+workspaceRouter.delete(
+  '/teacher/prepared-work/:kind/:id',
+  authenticate,
+  teacherOnly,
+  asyncHandler(async (req, res) => {
+    await removePreparedWork(
+      user(req).id,
+      parseWorkKind(param(req, 'kind')),
+      param(req, 'id'),
+    );
+    res.status(204).end();
   }),
 );
 

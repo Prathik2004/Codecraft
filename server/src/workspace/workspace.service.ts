@@ -545,8 +545,11 @@ export class WorkspaceService {
     ].map((id) => id);
     const activeQuizzes = courseIds.length
       ? await this.quizzes
-          .find({ courseId: { $in: courseIds }, isActive: true })
-          .select('_id courseId')
+          .find({
+            ...this.visibleQuizFilter(childIds),
+            courseId: { $in: courseIds },
+          })
+          .select('_id courseId isTargeted targetChildIds')
           .lean()
           .exec()
       : [];
@@ -582,6 +585,7 @@ export class WorkspaceService {
         activeQuizzes.filter(
           (quiz) =>
             enrolledCourses.has(quiz.courseId.toString()) &&
+            this.quizIsForChild(quiz, child._id.toString()) &&
             !takenQuizKeys.has(
               `${child._id.toString()}:${quiz._id.toString()}`,
             ),
@@ -635,6 +639,7 @@ export class WorkspaceService {
       .find({
         courseId: { $in: courseIds },
         isActive: true,
+        isTemplate: { $ne: true },
         $or: [{ isTargeted: false }, { targetChildIds: { $in: childIds } }],
       })
       .select('_id courseId targetChildIds isTargeted')
@@ -2440,6 +2445,28 @@ export class WorkspaceService {
     return lesson;
   }
 
+  /** Quizzes a parent may see: not prepared-only ones, and targeted ones only for their children. */
+  private visibleQuizFilter(childIds: string[]) {
+    return {
+      isActive: true,
+      isTemplate: { $ne: true },
+      $or: [
+        { isTargeted: { $ne: true } },
+        { targetChildIds: { $in: childIds } },
+      ],
+    };
+  }
+
+  private quizIsForChild(
+    quiz: { isTargeted?: boolean; targetChildIds?: string[] },
+    childId: string,
+  ): boolean {
+    return (
+      !quiz.isTargeted ||
+      (quiz.targetChildIds ?? []).some((id) => id.toString() === childId)
+    );
+  }
+
   private isDuplicateKey(error: unknown): boolean {
     return (
       typeof error === 'object' &&
@@ -2459,6 +2486,7 @@ export class WorkspaceService {
       instructions: string;
       maxScore?: number;
       dueAt?: string;
+      isTemplate?: boolean;
     },
   ) {
     const teacherId = this.objectId(user.id, 'user id');
@@ -2469,6 +2497,22 @@ export class WorkspaceService {
       : undefined;
     if (lessonId)
       await this.requireLessonInCourse(teacherId, courseId, lessonId);
+    if (input.isTemplate) {
+      // Prepared homework belongs to a class and goes to a student only when it is assigned.
+      if (!lessonId)
+        throw new BadRequestException('Choose the class this homework is for');
+      return this.assignments.create({
+        teacherId,
+        courseId,
+        lessonId,
+        targetChildIds: [],
+        isTargeted: false,
+        isTemplate: true,
+        title: input.title,
+        instructions: input.instructions,
+        maxScore: input.maxScore ?? 100,
+      });
+    }
     const targetChildIds = [...new Set(input.targetChildIds ?? [])].map((id) =>
       this.objectId(id, 'targetChildId'),
     );
@@ -2511,7 +2555,7 @@ export class WorkspaceService {
   async listTeacherAssignments(user: AuthenticatedUser, limit = 100) {
     const teacherId = this.objectId(user.id, 'user id');
     return this.assignments
-      .find({ teacherId, isActive: true })
+      .find({ teacherId, isActive: true, isTemplate: { $ne: true } })
       .select(
         '_id courseId lessonId targetChildIds title instructions maxScore dueAt createdAt',
       )
@@ -2565,6 +2609,7 @@ export class WorkspaceService {
       .find({
         courseId: { $in: courseIds },
         isActive: true,
+        isTemplate: { $ne: true },
         $or: [{ isTargeted: false }, { targetChildIds: { $in: childIds } }],
       })
       .select(
@@ -2660,7 +2705,11 @@ export class WorkspaceService {
     const childId = this.objectId(childIdValue, 'childId');
     await this.requireParentChild(parentId, childId);
     const assignment = await this.assignments
-      .findOne({ _id: assignmentId, isActive: true })
+      .findOne({
+        _id: assignmentId,
+        isActive: true,
+        isTemplate: { $ne: true },
+      })
       .lean()
       .exec();
     if (!assignment) throw new NotFoundException('Assignment not found');
@@ -2796,6 +2845,7 @@ export class WorkspaceService {
         correctChoice: number;
         points?: number;
       }>;
+      isTemplate?: boolean;
     },
   ) {
     const teacherId = this.objectId(user.id, 'user id');
@@ -2813,10 +2863,13 @@ export class WorkspaceService {
         );
       }
     }
+    if (input.isTemplate && !lessonId)
+      throw new BadRequestException('Choose the class this assessment is for');
     return this.quizzes.create({
       teacherId,
       courseId,
       lessonId,
+      isTemplate: Boolean(input.isTemplate),
       title: input.title,
       questions: input.questions.map((question) => ({
         ...question,
@@ -2828,8 +2881,11 @@ export class WorkspaceService {
   async listTeacherQuizzes(user: AuthenticatedUser, limit = 100) {
     const teacherId = this.objectId(user.id, 'user id');
     return this.quizzes
-      .find({ teacherId })
-      .select('_id courseId lessonId title questions isActive createdAt')
+      // Copies assigned from a class are not listed: the prepared one they came from is.
+      .find({ teacherId, sourceTemplateId: { $exists: false } })
+      .select(
+        '_id courseId lessonId title questions isActive isTemplate createdAt',
+      )
       .sort({ createdAt: -1 })
       .limit(Math.min(Math.max(limit, 1), 200))
       .populate({ path: 'courseId', select: 'title' })
@@ -2865,8 +2921,13 @@ export class WorkspaceService {
     if (!courseIds.length) return [];
     const [quizzes, courses] = await Promise.all([
       this.quizzes
-        .find({ courseId: { $in: courseIds }, isActive: true })
-        .select('_id teacherId courseId lessonId title questions createdAt')
+        .find({
+          ...this.visibleQuizFilter(childIds),
+          courseId: { $in: courseIds },
+        })
+        .select(
+          '_id teacherId courseId lessonId title questions isTargeted targetChildIds dueAt createdAt',
+        )
         .sort({ createdAt: -1 })
         .limit(500)
         .lean()
@@ -2907,6 +2968,7 @@ export class WorkspaceService {
         const courseId = quiz.courseId.toString();
         if (!enrolledByChild.get(child._id.toString())?.has(courseId))
           return [];
+        if (!this.quizIsForChild(quiz, child._id.toString())) return [];
         const course = courseById.get(courseId);
         if (!course) return [];
         const attempt = attemptByKey.get(
@@ -2922,6 +2984,7 @@ export class WorkspaceService {
             quiz: {
               id: quiz._id,
               title: quiz.title,
+              dueAt: quiz.dueAt,
               course: { id: course._id, title: course.title },
               questions: attempt
                 ? undefined
@@ -2956,10 +3019,11 @@ export class WorkspaceService {
     const childId = this.objectId(childIdValue, 'childId');
     await this.requireParentChild(parentId, childId);
     const quiz = await this.quizzes
-      .findOne({ _id: quizId, isActive: true })
+      .findOne({ _id: quizId, isActive: true, isTemplate: { $ne: true } })
       .lean()
       .exec();
-    if (!quiz) throw new NotFoundException('Quiz not found');
+    if (!quiz || !this.quizIsForChild(quiz, childId.toString()))
+      throw new NotFoundException('Quiz not found');
     const enrollment = await this.enrollments
       .findOne({
         childId,
