@@ -203,8 +203,8 @@ Also try:
 ### 4.6 Teacher emails come from the teacher's Gmail
 
 The quickest trigger is homework: as the connected teacher, post a homework assignment to a course
-with an enrolled learner whose parent email you can read. (Class reminders go out 24 hours before a
-class. To test them, schedule a class for tomorrow and set `REMINDER_INTERVAL_MINUTES=1`. The first
+with an enrolled learner whose parent email you can read. (Class reminders go out 1 hour before a
+class. To test them, schedule a class for 30 minutes from now and set `REMINDER_INTERVAL_MINUTES=1`. The first
 run is 30 seconds after start.)
 
 - **Expect:** the parent gets "New homework…" **from the teacher's Gmail address**, and the email is in the teacher's Gmail *Sent* folder.
