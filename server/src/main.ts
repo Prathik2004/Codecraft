@@ -6,7 +6,11 @@ import express, { type ErrorRequestHandler } from 'express';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
 import { authRouter } from './auth/auth.routes';
-import { auditContextMiddleware } from './common/audit/audit-context.middleware';
+import {
+  AUDIT_ERROR_LOCAL,
+  auditContextMiddleware,
+} from './common/audit/audit-context.middleware';
+import { auditErrorMessage } from './common/audit/audit-redact';
 import { auditRouter } from './common/audit/audit.routes';
 import { toApiErrorResponse } from './common/error-response';
 import { validateEnvironment } from './config/environment';
@@ -77,6 +81,14 @@ async function bootstrap() {
     void _next;
     const result = toApiErrorResponse(error);
     if (result.statusCode === 500) console.error('Unhandled API error', error);
+    response.locals[AUDIT_ERROR_LOCAL] = {
+      statusCode: result.statusCode,
+      code: result.code,
+      message:
+        result.statusCode === 500
+          ? (auditErrorMessage(error) ?? result.message)
+          : result.message,
+    };
     response.status(result.statusCode).json(result);
   };
   app.use(errorHandler);

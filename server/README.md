@@ -62,8 +62,9 @@ All endpoints are under `/api/v1`.
 
 - `auth`: login, refresh, logout, current account, and password change.
 - `enquiries`: public enquiry submission.
-- `audit`: authenticated, actor-scoped audit history with date/action/entity
-  filters and bounded pagination.
+- `audit`: authenticated, actor-scoped audit history with date, action,
+  category (`DATA`, `HTTP`, `EMAIL`), outcome, entity and request id filters
+  and bounded pagination.
 - `teacher`: dashboard, students and links, courses/curriculum and asset
   uploads, enrollments, availability, classes, assignments/review, quizzes,
   invoices/payments, and announcements.
@@ -108,11 +109,29 @@ secure manual delivery.
 
 ## Audit records
 
-Mutations made through Mongoose model save/create/update/delete operations are
-written to the `audit_logs` collection with actor, action, entity, timestamp,
-request metadata, and redacted before/after changes. The audit insert uses the
-same MongoDB session as the mutation when one is present. Audit history is
-currently exposed to the actor who performed the mutation; reads are not logged.
+Every operation is written to the `audit_logs` collection. Each entry has the
+actor (user id and role, or `ANONYMOUS`/`SYSTEM`), action, outcome
+(`SUCCESS`/`FAILURE`), entity and entity id, timestamp, request id, IP and user
+agent. Entries come in three categories:
+
+- `DATA`: every create, update and delete on every Mongoose model (save/create,
+  insertMany, update/replace/delete, one or many), with redacted before/after
+  values for each changed field. The audit plugin is applied to all models in
+  `src/db/models.ts`, and the insert joins the mutation's MongoDB session when
+  there is one, so it commits or rolls back with it.
+- `HTTP`: one entry per API request, reads included (`/health` is skipped):
+  method, path, matched route, status code, duration, redacted query and body,
+  uploaded file names/sizes, and the error code and message on failure.
+- `EMAIL`: one entry per email attempt: template, recipient, sender, subject,
+  SendGrid status code and `X-Message-Id`, non-secret details (such as the
+  learner's name), and the provider's reason on failure. New email types get
+  this automatically by going through `deliver`; pass an `EmailAuditInfo` to
+  name their template.
+
+All entries of one request share its `requestId`, which is also returned in the
+`x-request-id` response header. Passwords, tokens, hashes, API keys, cookies and
+email bodies are never stored. Audit history is exposed to the actor who
+performed the operation.
 
 ## Validation
 

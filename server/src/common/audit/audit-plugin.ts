@@ -1,6 +1,11 @@
 import { ClientSession, Schema, Types } from 'mongoose';
-import { auditContext } from './audit-context';
-import { isUuid, newId } from '../uuid';
+import {
+  AuditAction as AuditActionEnum,
+  AuditCategory,
+  AuditOutcome,
+} from './audit-log.schema';
+import { SECRET_KEY, sanitizeForAudit } from './audit-redact';
+import { buildAuditEntry, insertAuditEntry } from './audit-writer';
 
 type AuditAction = 'CREATE' | 'UPDATE' | 'DELETE';
 type Snapshot = Record<string, unknown> | null;
@@ -29,33 +34,7 @@ type AuditModelLike = {
 };
 
 const excludedKeys = /^(?:_id|__v|createdAt|updatedAt)$/i;
-const secretKey = /(password|token|secret|hash|authorization|cookie)/i;
 const maxAuditedDocuments = 1_000;
-
-function normalize(value: unknown, depth = 0): unknown {
-  if (value === null || value === undefined) return value;
-  if (value instanceof Date) return value.toISOString();
-  if (value instanceof Types.ObjectId) return value.toHexString();
-  if (Buffer.isBuffer(value)) return '[binary data omitted]';
-  if (typeof value === 'string') {
-    if (value.startsWith('data:')) return '[embedded data omitted]';
-    return value.length > 2_000 ? `${value.slice(0, 2_000)}…` : value;
-  }
-  if (Array.isArray(value)) {
-    if (depth >= 5) return `[${value.length} items]`;
-    return value.slice(0, 50).map((item) => normalize(item, depth + 1));
-  }
-  if (typeof value === 'object') {
-    if (depth >= 5) return '[nested object omitted]';
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([key]) => !secretKey.test(key))
-        .slice(0, 100)
-        .map(([key, child]) => [key, normalize(child, depth + 1)]),
-    );
-  }
-  return value;
-}
 
 function buildChanges(
   before: Snapshot,
@@ -71,7 +50,7 @@ function buildChanges(
     depth: number,
   ) => {
     if (changes.length >= 100) return;
-    if (secretKey.test(path.split('.').pop() ?? '')) {
+    if (SECRET_KEY.test(path.split('.').pop() ?? '')) {
       if (JSON.stringify(left) !== JSON.stringify(right)) {
         changes.push({ path: path || '$redacted' });
       }
@@ -109,8 +88,8 @@ function buildChanges(
       return;
     }
 
-    const normalizedLeft = normalize(left);
-    const normalizedRight = normalize(right);
+    const normalizedLeft = sanitizeForAudit(left);
+    const normalizedRight = sanitizeForAudit(right);
     if (JSON.stringify(normalizedLeft) === JSON.stringify(normalizedRight)) {
       return;
     }
@@ -151,9 +130,6 @@ async function writeAudit(
   const changes = buildChanges(before, after);
   if (changes.length === 0) return;
 
-  const context = auditContext.getStore();
-  const actorId =
-    context?.actorId && isUuid(context.actorId) ? context.actorId : null;
   const entityId =
     id instanceof Types.ObjectId
       ? id.toHexString()
@@ -161,25 +137,21 @@ async function writeAudit(
         ? String(id)
         : undefined;
 
-  await model.db.collection('audit_logs').insertOne(
-    {
-      _id: newId() as never,
-      occurredAt: new Date(),
-      actorId,
-      actorRole: context?.actorRole ?? 'SYSTEM',
-      requestId: context?.requestId,
-      ip: context?.ip,
-      userAgent: context?.userAgent,
-      action,
+  await insertAuditEntry(
+    buildAuditEntry({
+      category: AuditCategory.DATA,
+      action: AuditActionEnum[action],
+      outcome: AuditOutcome.SUCCESS,
       entity: model.modelName,
       entityId,
       changes,
-    },
-    session ? { session } : undefined,
+    }),
+    { session, connection: model.db as never },
   );
 }
 
-export function auditPlugin(schema: Schema): void {
+export function auditPlugin(schema: Schema, _options?: unknown): void {
+  void _options;
   schema.pre('save', async function () {
     const model = this.constructor as unknown as AuditModelLike;
     const session = this.$session();
@@ -213,6 +185,7 @@ export function auditPlugin(schema: Schema): void {
     'updateOne',
     'findOneAndUpdate',
     'replaceOne',
+    'findOneAndReplace',
     'deleteOne',
     'findOneAndDelete',
   ] as const;
@@ -265,6 +238,28 @@ export function auditPlugin(schema: Schema): void {
       );
     });
   }
+
+  schema.post('insertMany', async function (docs: unknown) {
+    const model = this as AuditModelLike;
+    const inserted = Array.isArray(docs) ? docs : [docs];
+    for (const doc of inserted) {
+      const snapshot =
+        doc && typeof (doc as { toObject?: unknown }).toObject === 'function'
+          ? (doc as { toObject: (o: object) => Snapshot }).toObject({
+              depopulate: true,
+              getters: false,
+              virtuals: false,
+            })
+          : (doc as Snapshot);
+      if (!snapshot) continue;
+      const session =
+        typeof (doc as { $session?: unknown }).$session === 'function'
+          ? ((doc as { $session: () => ClientSession | null }).$session() ??
+            undefined)
+          : undefined;
+      await writeAudit(model, 'CREATE', snapshot._id, null, snapshot, session);
+    }
+  });
 
   for (const operation of ['updateMany', 'deleteMany'] as const) {
     schema.pre(operation, async function () {

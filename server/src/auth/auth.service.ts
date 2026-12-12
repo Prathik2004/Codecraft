@@ -6,7 +6,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import jwt from 'jsonwebtoken';
-import { auditContext } from '../common/audit/audit-context';
+import { runAsAuditActor } from '../common/audit/audit-context';
 import {
   BadRequestException,
   ConflictException,
@@ -80,17 +80,11 @@ export class AuthService {
       user.role,
       user.mustChangePassword,
     );
-    await auditContext.run(
-      {
-        actorId: user._id.toString(),
-        actorRole: user.role,
-        requestId: randomUUID(),
-      },
-      () =>
-        this.users.updateOne(
-          { _id: user._id },
-          { $set: { refreshTokenHash: this.hashToken(tokens.refreshToken) } },
-        ),
+    await runAsAuditActor(user._id.toString(), user.role, () =>
+      this.users.updateOne(
+        { _id: user._id },
+        { $set: { refreshTokenHash: this.hashToken(tokens.refreshToken) } },
+      ),
     );
     return tokens;
   }
@@ -125,16 +119,12 @@ export class AuthService {
     );
     user.refreshTokenHash = this.hashToken(tokens.refreshToken);
 
-    const requestContext = auditContext.getStore();
     const session = await this.users.db.startSession();
     try {
       await session.withTransaction(async () => {
-        await auditContext.run(
-          {
-            ...(requestContext ?? { requestId: randomUUID() }),
-            actorId: user._id.toString(),
-            actorRole: UserRole.TEACHER,
-          },
+        await runAsAuditActor(
+          user._id.toString(),
+          UserRole.TEACHER,
           async () => {
             await user.save({ session });
             await teacher.save({ session });
@@ -186,17 +176,11 @@ export class AuthService {
       user.role,
       user.mustChangePassword,
     );
-    const updated = await auditContext.run(
-      {
-        actorId: user._id.toString(),
-        actorRole: user.role,
-        requestId: randomUUID(),
-      },
-      () =>
-        this.users.updateOne(
-          { _id: user._id, refreshTokenHash: user.refreshTokenHash },
-          { $set: { refreshTokenHash: this.hashToken(pair.refreshToken) } },
-        ),
+    const updated = await runAsAuditActor(user._id.toString(), user.role, () =>
+      this.users.updateOne(
+        { _id: user._id, refreshTokenHash: user.refreshTokenHash },
+        { $set: { refreshTokenHash: this.hashToken(pair.refreshToken) } },
+      ),
     );
     if (updated.modifiedCount !== 1) {
       throw new UnauthorizedException('Refresh token has already been used');
@@ -216,20 +200,14 @@ export class AuthService {
       return;
     }
     if (payload.type === 'refresh') {
-      await auditContext.run(
-        {
-          actorId: payload.sub,
-          actorRole: payload.role,
-          requestId: randomUUID(),
-        },
-        () =>
-          this.users.updateOne(
-            {
-              _id: payload.sub,
-              refreshTokenHash: this.hashToken(refreshToken),
-            },
-            { $unset: { refreshTokenHash: 1 } },
-          ),
+      await runAsAuditActor(payload.sub, payload.role, () =>
+        this.users.updateOne(
+          {
+            _id: payload.sub,
+            refreshTokenHash: this.hashToken(refreshToken),
+          },
+          { $unset: { refreshTokenHash: 1 } },
+        ),
       );
     }
   }

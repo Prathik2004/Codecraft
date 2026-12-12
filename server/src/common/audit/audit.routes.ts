@@ -1,9 +1,8 @@
 import { Router } from 'express';
-import { Types } from 'mongoose';
 import { authenticate, requireRoles } from '../../auth/auth.middleware';
 import { UserRole } from '../../users/schemas/user.schema';
 import { BadRequestException } from '../http-error';
-import { AuditAction } from './audit-log.schema';
+import { AuditAction, AuditCategory, AuditOutcome } from './audit-log.schema';
 import { AuditLogModel } from '../../db/models';
 
 export const auditRouter = Router();
@@ -16,6 +15,9 @@ auditRouter.get(
     try {
       const {
         action,
+        category,
+        outcome,
+        requestId,
         entity,
         from,
         to,
@@ -27,6 +29,24 @@ auditRouter.get(
         !Object.values(AuditAction).includes(action as AuditAction)
       ) {
         throw new BadRequestException('action is invalid');
+      }
+      if (
+        category !== undefined &&
+        !Object.values(AuditCategory).includes(category as AuditCategory)
+      ) {
+        throw new BadRequestException('category is invalid');
+      }
+      if (
+        outcome !== undefined &&
+        !Object.values(AuditOutcome).includes(outcome as AuditOutcome)
+      ) {
+        throw new BadRequestException('outcome is invalid');
+      }
+      if (
+        requestId !== undefined &&
+        (typeof requestId !== 'string' || requestId.length > 128)
+      ) {
+        throw new BadRequestException('requestId is invalid');
       }
       if (
         entity !== undefined &&
@@ -64,6 +84,9 @@ auditRouter.get(
         actorId: request.user!.id,
       };
       if (action) filter.action = action;
+      if (category) filter.category = category;
+      if (outcome) filter.outcome = outcome;
+      if (requestId) filter.requestId = requestId;
       if (entity) filter.entity = entity;
       const occurredAt: Record<string, Date> = {};
       if (fromDate) occurredAt.$gte = fromDate;
@@ -74,7 +97,7 @@ auditRouter.get(
       const [items, total] = await Promise.all([
         AuditLogModel.find(filter)
           .select(
-            'actorId actorRole action entity entityId changes requestId ip userAgent occurredAt',
+            'category actorId actorRole action outcome entity entityId changes http email error requestId ip userAgent occurredAt',
           )
           .sort({ occurredAt: -1, _id: -1 })
           .limit(limit)

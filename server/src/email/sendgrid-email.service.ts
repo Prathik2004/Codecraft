@@ -2,6 +2,16 @@ import sgMail from '@sendgrid/mail';
 import { BRAND_NAME, type RenderedEmail } from './templates/layout';
 import { passwordResetTemplate } from './templates/password-reset.template';
 import { studentEnrollmentTemplate } from './templates/student-enrollment.template';
+import {
+  AuditAction,
+  AuditCategory,
+  AuditOutcome,
+} from '../common/audit/audit-log.schema';
+import {
+  auditErrorMessage,
+  sanitizeForAudit,
+} from '../common/audit/audit-redact';
+import { recordAuditEntry } from '../common/audit/audit-writer';
 
 export type EmailDeliveryErrorCode =
   'SENDGRID_NOT_CONFIGURED' | 'SENDGRID_DELIVERY_FAILED';
@@ -10,10 +20,63 @@ export class EmailDeliveryError extends Error {
   constructor(
     message: string,
     public readonly code: EmailDeliveryErrorCode,
+    public readonly providerStatusCode?: number,
+    public readonly providerMessage?: string,
   ) {
     super(message);
     this.name = 'EmailDeliveryError';
   }
+}
+
+/**
+ * What the audit log records about one email. Never put the link token, a password or the body
+ * here: only who it went to, which template, and non-secret facts about it.
+ */
+export interface EmailAuditInfo {
+  template: string;
+  recipientEmail: string;
+  recipientName?: string;
+  /** e.g. `{ entity: 'User', id }` for the account the email is about. */
+  subject?: { entity: string; id?: string };
+  metadata?: Record<string, unknown>;
+}
+
+interface SendGridErrorLike {
+  code?: unknown;
+  response?: {
+    body?: { errors?: Array<{ message?: unknown; field?: unknown }> };
+  };
+}
+
+function providerFailure(error: unknown): {
+  statusCode?: number;
+  message?: string;
+} {
+  const candidate = error as SendGridErrorLike | null;
+  const statusCode =
+    typeof candidate?.code === 'number' ? candidate.code : undefined;
+  const messages = (candidate?.response?.body?.errors ?? [])
+    .map((item) =>
+      [item.field, item.message]
+        .filter((part) => typeof part === 'string')
+        .join(': '),
+    )
+    .filter(Boolean);
+  return {
+    statusCode,
+    message: messages.length
+      ? messages.join('; ').slice(0, 1_000)
+      : auditErrorMessage(error),
+  };
+}
+
+function headerValue(headers: unknown, name: string): string | undefined {
+  if (!headers || typeof headers !== 'object') return undefined;
+  const value =
+    typeof (headers as { get?: unknown }).get === 'function'
+      ? (headers as { get: (key: string) => unknown }).get(name)
+      : (headers as Record<string, unknown>)[name];
+  return typeof value === 'string' ? value : undefined;
 }
 
 export interface StudentRegistrationEmail {
@@ -30,6 +93,9 @@ export interface PasswordResetEmail {
   token: string;
   expiresInMinutes: number;
 }
+
+/** Errors whose audit entry `deliver` has already written. */
+const auditedErrors = new WeakSet<object>();
 
 interface DeliveryConfig {
   apiKey: string;
@@ -51,10 +117,15 @@ function deliveryConfig(): DeliveryConfig {
 }
 
 /** Builds an absolute link into the web app, e.g. `/login`. */
-function appLink(frontendUrl: string, path: string, params?: Record<string, string>): string {
+function appLink(
+  frontendUrl: string,
+  path: string,
+  params?: Record<string, string>,
+): string {
   try {
     const url = new URL(path, frontendUrl);
-    for (const [key, value] of Object.entries(params ?? {})) url.searchParams.set(key, value);
+    for (const [key, value] of Object.entries(params ?? {}))
+      url.searchParams.set(key, value);
     return url.toString();
   } catch {
     throw new EmailDeliveryError(
@@ -67,37 +138,102 @@ function appLink(frontendUrl: string, path: string, params?: Record<string, stri
 export class SendGridEmailService {
   /** Content for each kind of email lives in `./templates`; this class only addresses and delivers them. */
   async sendPasswordResetEmail(details: PasswordResetEmail): Promise<void> {
-    const config = deliveryConfig();
-    const email = passwordResetTemplate({
-      recipientName: details.recipientName,
-      resetUrl: appLink(config.frontendUrl, '/reset-password', { token: details.token }),
-      expiresInMinutes: details.expiresInMinutes,
-    });
-    await this.deliver(config, details.recipientEmail, details.recipientName, email);
-  }
-
-  async sendStudentRegistrationEmail(details: StudentRegistrationEmail): Promise<void> {
-    const config = deliveryConfig();
-    const email = studentEnrollmentTemplate({
-      recipientName: details.recipientName,
+    const audit: EmailAuditInfo = {
+      template: 'password-reset',
       recipientEmail: details.recipientEmail,
-      teacherName: details.teacherName,
-      learnerName: details.learnerName,
-      temporaryPassword: details.temporaryPassword,
-      loginUrl: appLink(config.frontendUrl, '/login'),
+      recipientName: details.recipientName,
+      metadata: { expiresInMinutes: details.expiresInMinutes },
+    };
+    await this.audited(audit, async () => {
+      const config = deliveryConfig();
+      const email = passwordResetTemplate({
+        recipientName: details.recipientName,
+        resetUrl: appLink(config.frontendUrl, '/reset-password', {
+          token: details.token,
+        }),
+        expiresInMinutes: details.expiresInMinutes,
+      });
+      await this.deliver(
+        config,
+        details.recipientEmail,
+        details.recipientName,
+        email,
+        audit,
+      );
     });
-    await this.deliver(config, details.recipientEmail, details.recipientName, email);
   }
 
+  async sendStudentRegistrationEmail(
+    details: StudentRegistrationEmail,
+  ): Promise<void> {
+    const audit: EmailAuditInfo = {
+      template: 'student-enrollment',
+      recipientEmail: details.recipientEmail,
+      recipientName: details.recipientName,
+      metadata: {
+        teacherName: details.teacherName,
+        learnerName: details.learnerName,
+        isNewAccount: Boolean(details.temporaryPassword),
+      },
+    };
+    await this.audited(audit, async () => {
+      const config = deliveryConfig();
+      const email = studentEnrollmentTemplate({
+        recipientName: details.recipientName,
+        recipientEmail: details.recipientEmail,
+        teacherName: details.teacherName,
+        learnerName: details.learnerName,
+        temporaryPassword: details.temporaryPassword,
+        loginUrl: appLink(config.frontendUrl, '/login'),
+      });
+      await this.deliver(
+        config,
+        details.recipientEmail,
+        details.recipientName,
+        email,
+        audit,
+      );
+    });
+  }
+
+  /**
+   * Runs the preparation and delivery of one email, and records a failure that happens before
+   * SendGrid is reached (missing configuration, a bad link). `deliver` records its own outcome.
+   */
+  protected async audited(
+    audit: EmailAuditInfo,
+    send: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await send();
+    } catch (error) {
+      if (!auditedErrors.has(error as object)) {
+        await this.recordEmail(audit, { error });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Hands one rendered email to SendGrid and writes an EMAIL audit entry for the attempt. New
+   * kinds of email should pass `audit` so the entry names their template.
+   */
   private async deliver(
     config: DeliveryConfig,
     toEmail: string,
     toName: string,
     message: RenderedEmail,
+    audit?: EmailAuditInfo,
   ): Promise<void> {
+    const info: EmailAuditInfo = audit ?? {
+      template: 'unspecified',
+      recipientEmail: toEmail,
+      recipientName: toName,
+    };
+    let response: unknown;
     try {
       sgMail.setApiKey(config.apiKey);
-      await sgMail.send({
+      [response] = await sgMail.send({
         to: { email: toEmail, name: toName },
         from: {
           email: config.fromEmail,
@@ -107,11 +243,88 @@ export class SendGridEmailService {
         text: message.text,
         html: message.html,
       });
-    } catch {
-      throw new EmailDeliveryError(
+    } catch (error) {
+      const failure = providerFailure(error);
+      const deliveryError = new EmailDeliveryError(
         'SendGrid could not deliver the email.',
         'SENDGRID_DELIVERY_FAILED',
+        failure.statusCode,
+        failure.message,
       );
+      auditedErrors.add(deliveryError);
+      await this.recordEmail(info, {
+        error: deliveryError,
+        from: config.fromEmail,
+        subjectLine: message.subject,
+      });
+      throw deliveryError;
     }
+    const sent = response as
+      { statusCode?: unknown; headers?: unknown } | undefined;
+    await this.recordEmail(info, {
+      from: config.fromEmail,
+      subjectLine: message.subject,
+      messageId: headerValue(sent?.headers, 'x-message-id'),
+      providerStatusCode:
+        typeof sent?.statusCode === 'number' ? sent.statusCode : undefined,
+    });
+  }
+
+  private async recordEmail(
+    info: EmailAuditInfo,
+    result: {
+      error?: unknown;
+      from?: string;
+      subjectLine?: string;
+      messageId?: string;
+      providerStatusCode?: number;
+    },
+  ): Promise<void> {
+    const error = result.error;
+    const deliveryError =
+      error instanceof EmailDeliveryError ? error : undefined;
+    await recordAuditEntry({
+      category: AuditCategory.EMAIL,
+      action: AuditAction.EMAIL_SEND,
+      outcome: error ? AuditOutcome.FAILURE : AuditOutcome.SUCCESS,
+      entity: info.subject?.entity ?? 'Email',
+      entityId: info.subject?.id ?? result.messageId,
+      email: {
+        provider: 'sendgrid',
+        template: info.template,
+        to: info.recipientEmail,
+        ...(info.recipientName ? { toName: info.recipientName } : {}),
+        ...(result.from ? { from: result.from } : {}),
+        ...(result.subjectLine ? { subject: result.subjectLine } : {}),
+        ...(result.messageId ? { messageId: result.messageId } : {}),
+        ...(result.providerStatusCode !== undefined ||
+        deliveryError?.providerStatusCode !== undefined
+          ? {
+              providerStatusCode:
+                result.providerStatusCode ?? deliveryError?.providerStatusCode,
+            }
+          : {}),
+        ...(info.metadata
+          ? {
+              metadata: sanitizeForAudit(info.metadata) as Record<
+                string,
+                unknown
+              >,
+            }
+          : {}),
+      },
+      ...(error
+        ? {
+            error: {
+              code: deliveryError?.code ?? 'EMAIL_PREPARATION_FAILED',
+              message:
+                deliveryError?.providerMessage ?? auditErrorMessage(error),
+              ...(deliveryError?.providerStatusCode !== undefined
+                ? { statusCode: deliveryError.providerStatusCode }
+                : {}),
+            },
+          }
+        : {}),
+    });
   }
 }

@@ -1,6 +1,6 @@
 import type { RequestHandler } from 'express';
 import jwt from 'jsonwebtoken';
-import { auditContext } from '../common/audit/audit-context';
+import { setAuditActor } from '../common/audit/audit-context';
 import {
   ForbiddenException,
   UnauthorizedException,
@@ -61,14 +61,7 @@ export const authenticate: RequestHandler = async (
       role: user.role,
       mustChangePassword: user.mustChangePassword,
     };
-    const context = auditContext.getStore();
-    auditContext.enterWith({
-      requestId: context?.requestId ?? 'unknown',
-      actorId: request.user.id,
-      actorRole: request.user.role,
-      ip: context?.ip,
-      userAgent: context?.userAgent,
-    });
+    setAuditActor(request.user.id, request.user.role);
     next();
   } catch (error) {
     next(error);

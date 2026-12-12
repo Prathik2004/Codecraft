@@ -1,24 +1,27 @@
-import { HydratedDocument, Schema, Types } from 'mongoose';
+import { HydratedDocument, Schema } from 'mongoose';
 import { UserRole } from '../../users/schemas/user.schema';
+
+/** What kind of operation an entry records. */
+export enum AuditCategory {
+  /** A document was created, changed or deleted in MongoDB. */
+  DATA = 'DATA',
+  /** An API request reached the server (every method, including reads). */
+  HTTP = 'HTTP',
+  /** An email was handed to SendGrid, or failed to be. */
+  EMAIL = 'EMAIL',
+}
 
 export enum AuditAction {
   CREATE = 'CREATE',
   UPDATE = 'UPDATE',
   DELETE = 'DELETE',
+  HTTP_REQUEST = 'HTTP_REQUEST',
+  EMAIL_SEND = 'EMAIL_SEND',
 }
 
-export interface AuditLog {
-  _id: string;
-  actorId: string | null;
-  actorRole: UserRole | 'SYSTEM' | 'ANONYMOUS';
-  action: AuditAction;
-  entity: string;
-  entityId?: string;
-  changes: AuditChange[];
-  requestId?: string;
-  ip?: string;
-  userAgent?: string;
-  occurredAt: Date;
+export enum AuditOutcome {
+  SUCCESS = 'SUCCESS',
+  FAILURE = 'FAILURE',
 }
 
 export interface AuditChange {
@@ -26,6 +29,70 @@ export interface AuditChange {
   path: string;
   before?: unknown;
   after?: unknown;
+}
+
+export interface AuditError {
+  code?: string;
+  message?: string;
+  statusCode?: number;
+}
+
+export interface AuditHttpDetails {
+  method: string;
+  /** Path without the query string, e.g. `/api/v1/students/123`. */
+  path: string;
+  /** The matched route pattern, e.g. `/api/v1/students/:studentId`, when one matched. */
+  route?: string;
+  statusCode: number;
+  durationMs: number;
+  /** Query parameters, with secret values removed. */
+  query?: Record<string, unknown>;
+  /** Request body, with passwords, tokens and other secrets removed. */
+  body?: unknown;
+  /** Uploaded files (name, type and size only, never their contents). */
+  files?: Array<{
+    field?: string;
+    name?: string;
+    type?: string;
+    size?: number;
+  }>;
+  /** Set when the client disconnected before the response finished. */
+  aborted?: boolean;
+}
+
+export interface AuditEmailDetails {
+  provider: 'sendgrid';
+  /** Which template was sent, e.g. `password-reset`. */
+  template: string;
+  to: string;
+  toName?: string;
+  from?: string;
+  subject?: string;
+  /** SendGrid's `X-Message-Id`, which matches its Activity Feed and event webhooks. */
+  messageId?: string;
+  /** HTTP status SendGrid answered with (202 when accepted). */
+  providerStatusCode?: number;
+  /** Non-secret facts about the email, e.g. the learner's name or link expiry. */
+  metadata?: Record<string, unknown>;
+}
+
+export interface AuditLog {
+  _id: string;
+  category: AuditCategory;
+  actorId: string | null;
+  actorRole: UserRole | 'SYSTEM' | 'ANONYMOUS';
+  action: AuditAction;
+  outcome: AuditOutcome;
+  entity: string;
+  entityId?: string;
+  changes: AuditChange[];
+  http?: AuditHttpDetails;
+  email?: AuditEmailDetails;
+  error?: AuditError;
+  requestId?: string;
+  ip?: string;
+  userAgent?: string;
+  occurredAt: Date;
 }
 
 export type AuditLogDocument = HydratedDocument<AuditLog>;
@@ -41,12 +108,27 @@ const auditChangeSchema = new Schema<AuditChange>(
 
 export const AuditLogSchema = new Schema<AuditLog>(
   {
+    category: {
+      type: String,
+      required: true,
+      enum: Object.values(AuditCategory),
+      default: AuditCategory.DATA,
+    },
     actorId: { type: String, ref: 'User', default: null },
     actorRole: { type: String, required: true },
     action: { type: String, required: true, enum: Object.values(AuditAction) },
+    outcome: {
+      type: String,
+      required: true,
+      enum: Object.values(AuditOutcome),
+      default: AuditOutcome.SUCCESS,
+    },
     entity: { type: String, required: true, trim: true },
     entityId: { type: String, trim: true },
     changes: { type: [auditChangeSchema], default: [] },
+    http: { type: Schema.Types.Mixed },
+    email: { type: Schema.Types.Mixed },
+    error: { type: Schema.Types.Mixed },
     requestId: { type: String, trim: true },
     ip: { type: String, trim: true },
     userAgent: { type: String, trim: true, maxlength: 512 },
@@ -56,3 +138,6 @@ export const AuditLogSchema = new Schema<AuditLog>(
 );
 AuditLogSchema.index({ actorId: 1, occurredAt: -1, _id: -1 });
 AuditLogSchema.index({ entity: 1, entityId: 1, occurredAt: -1 });
+AuditLogSchema.index({ category: 1, occurredAt: -1 });
+AuditLogSchema.index({ requestId: 1 });
+AuditLogSchema.index({ 'email.to': 1, occurredAt: -1 }, { sparse: true });

@@ -1,5 +1,6 @@
 import { Model, model, models, Schema } from 'mongoose';
 import { AuditLog, AuditLogSchema } from '../common/audit/audit-log.schema';
+import { auditPlugin } from '../common/audit/audit-plugin';
 import { Child, ChildSchema } from '../children/schemas/child.schema';
 import {
   CourseEnrollment,
@@ -54,9 +55,19 @@ import { useUuidIds } from '../common/uuid';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { Teacher, TeacherSchema } from '../teachers/schemas/teacher.schema';
 
+const UNAUDITED_MODELS = new Set(['AuditLog']);
+
+/**
+ * Compiles a model. Every model except the audit log itself gets the audit plugin here, so each
+ * create, update and delete is recorded without each schema having to opt in.
+ */
 function getModel<T>(name: string, schema: Schema): Model<T> {
   const existing = models[name];
-  return (existing ?? model(name, useUuidIds(schema))) as Model<T>;
+  if (existing) return existing as Model<T>;
+  if (!UNAUDITED_MODELS.has(name)) {
+    schema.plugin(auditPlugin, { deduplicate: true });
+  }
+  return model(name, useUuidIds(schema)) as Model<T>;
 }
 
 export const UserModel = getModel<User>('User', UserSchema);
