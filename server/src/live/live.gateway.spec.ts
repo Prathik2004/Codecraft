@@ -348,6 +348,32 @@ describe('live class gateway', () => {
     expect(teacherGotCode).toBe(false);
   });
 
+  it('shares reactions with the room, but only known emoji and not from watchers', async () => {
+    const teacher = client('teacher');
+    await join(teacher);
+    const parent = client('parent');
+    await join(parent);
+    const watcher = client('parent');
+    await join(watcher, 'class-1', true);
+
+    const seen: string[] = [];
+    teacher.on('peer-reaction', ({ emoji }: { emoji: string }) =>
+      seen.push(emoji),
+    );
+    const reaction = next<{ socketId: string; emoji: string }>(
+      teacher,
+      'peer-reaction',
+    );
+    parent.emit('reaction', { emoji: '👍' });
+    expect(await reaction).toEqual({ socketId: parent.id, emoji: '👍' });
+
+    parent.emit('reaction', { emoji: '<script>' });
+    parent.emit('reaction', { emoji: { $ne: 1 } });
+    watcher.emit('reaction', { emoji: '🎉' });
+    await tick();
+    expect(seen).toEqual(['👍']);
+  });
+
   it('saves the agenda, notes and final captions', async () => {
     const teacher = client('teacher');
     await join(teacher);

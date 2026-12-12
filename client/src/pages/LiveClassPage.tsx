@@ -13,6 +13,7 @@ import {
   PhoneOff,
   Send,
   Signal,
+  SmilePlus,
   SwitchCamera,
   Video,
   VideoOff,
@@ -24,6 +25,8 @@ import { getErrorMessage } from '../lib/api-error'
 import { ClassTimer } from '../live/ClassTimer'
 import { LessonPanel } from '../live/LessonPanel'
 import type { ChatMessage, ConnectionQuality, RemotePeer } from '../live/live-types'
+import { REACTIONS, GESTURE_HELP } from '../live/reactions'
+import { gesturesOnByDefault, useGestureReactions } from '../live/useGestureReactions'
 import { HomeworkSection, PlanPanel } from '../live/PlanPanel'
 import {
   downloadRecording,
@@ -102,8 +105,21 @@ function QualityIcon({ quality, relayed }: { quality: ConnectionQuality; relayed
   )
 }
 
+/** A big emoji that pops up over someone's video, with a few smaller ones floating up. */
+function ReactionBurst({ reaction }: { reaction?: { id: number; emoji: string } }) {
+  if (!reaction) return null
+  return (
+    <div key={reaction.id} className="live-reaction" role="img" aria-label={`Reaction ${reaction.emoji}`}>
+      <span className="live-reaction-main">{reaction.emoji}</span>
+      {[0, 1, 2, 3, 4].map((index) => (
+        <span key={index} className={`live-reaction-float live-reaction-float-${index}`} aria-hidden="true">{reaction.emoji}</span>
+      ))}
+    </div>
+  )
+}
+
 /** One person's video (or their initial when the camera is off), with name, mute and status. */
-function PersonTile({ peer, fallbackName, isTeacherView, compact }: { peer: RemotePeer | undefined; fallbackName: string; isTeacherView: boolean; compact?: boolean }) {
+function PersonTile({ peer, fallbackName, isTeacherView, compact, reaction }: { peer: RemotePeer | undefined; fallbackName: string; isTeacherView: boolean; compact?: boolean; reaction?: { id: number; emoji: string } }) {
   const name = peer?.name || fallbackName
   if (!peer) {
     return (
@@ -131,6 +147,7 @@ function PersonTile({ peer, fallbackName, isTeacherView, compact }: { peer: Remo
       {peer.connection !== 'connected' && (
         <span className="live-chip live-chip-center">{peer.connection === 'failed' ? 'Connection lost, retrying…' : 'Connecting…'}</span>
       )}
+      <ReactionBurst reaction={reaction} />
     </div>
   )
 }
@@ -236,6 +253,8 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
   const [canFlip, setCanFlip] = useState(false)
   const [flipping, setFlipping] = useState(false)
   const [cameraVersion, setCameraVersion] = useState(0)
+  const [gesturesOn, setGesturesOn] = useState(gesturesOnByDefault)
+  const [reactionsOpen, setReactionsOpen] = useState(false)
   const [screenTrack, setScreenTrack] = useState<MediaStreamTrack | null>(null)
   const [panel, setPanel] = useState<SidePanel>(() => (window.matchMedia('(min-width: 861px)').matches ? 'chat' : null))
   const [stage, setStage] = useState<StageView>('video')
@@ -395,6 +414,29 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
   const studentPeer = room.peers.find((peer) => peer.role === 'STUDENT')
   const watching = room.peers.some((peer) => peer.role === 'OBSERVER')
   const mainPeer = isTeacher ? studentPeer : teacherPeer
+  // ---- Reactions: hold up a thumbs up (or peace sign, open hand...) and everyone sees a big emoji.
+  const cameraTrack = useMemo(
+    () => localStream?.getVideoTracks()[0] ?? null,
+    // cameraVersion: the track changes when the camera is flipped.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [localStream, cameraVersion],
+  )
+  const gestureStatus = useGestureReactions(
+    gesturesOn && !observe && room.status === 'joined' && cameraOn && !screenTrack,
+    cameraTrack,
+    room.sendReaction,
+  )
+  const reactionFor = (socketId: string | undefined) => room.reactions.find((item) => item.socketId === socketId)
+  const toggleGestures = () => {
+    const next = !gesturesOn
+    window.localStorage.setItem('live-gestures', next ? 'on' : 'off')
+    setGesturesOn(next)
+  }
+  const sendReaction = (emoji: string) => {
+    room.sendReaction(emoji)
+    setReactionsOpen(false)
+  }
+
   const ownVideoStream = useMemo(() => {
     if (screenTrack) return new MediaStream([screenTrack])
     return localStream
@@ -626,16 +668,17 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
         <div className="live-avatar" aria-hidden="true">You</div>
       )}
       <span className="live-name-tag">You{!micOn && <MicOff size={14} aria-label="muted" />}</span>
+      <ReactionBurst reaction={reactionFor('self')} />
     </div>
   )
   const people = observe ? (
     <>
-      <PersonTile peer={teacherPeer} fallbackName={info.teacherName} isTeacherView={false} compact />
-      <PersonTile peer={studentPeer} fallbackName={info.studentName} isTeacherView={false} compact />
+      <PersonTile peer={teacherPeer} reaction={reactionFor(teacherPeer?.socketId)} fallbackName={info.teacherName} isTeacherView={false} compact />
+      <PersonTile peer={studentPeer} reaction={reactionFor(studentPeer?.socketId)} fallbackName={info.studentName} isTeacherView={false} compact />
     </>
   ) : (
     <>
-      <PersonTile peer={mainPeer} fallbackName={otherName} isTeacherView={isTeacher} compact />
+      <PersonTile peer={mainPeer} reaction={reactionFor(mainPeer?.socketId)} fallbackName={otherName} isTeacherView={isTeacher} compact />
       {ownTile}
     </>
   )
@@ -679,12 +722,12 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
           {stage === 'video' ? (
             observe ? (
               <>
-                <PersonTile peer={teacherPeer} fallbackName={info.teacherName} isTeacherView={false} />
-                <PersonTile peer={studentPeer} fallbackName={info.studentName} isTeacherView={false} />
+                <PersonTile peer={teacherPeer} reaction={reactionFor(teacherPeer?.socketId)} fallbackName={info.teacherName} isTeacherView={false} />
+                <PersonTile peer={studentPeer} reaction={reactionFor(studentPeer?.socketId)} fallbackName={info.studentName} isTeacherView={false} />
               </>
             ) : (
               <>
-                <PersonTile peer={mainPeer} fallbackName={otherName} isTeacherView={isTeacher} />
+                <PersonTile peer={mainPeer} reaction={reactionFor(mainPeer?.socketId)} fallbackName={otherName} isTeacherView={isTeacher} />
                 <div className="live-pip">{ownTile}</div>
               </>
             )
@@ -752,6 +795,32 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
                 <MonitorUp size={20} />
               </button>
             )}
+            <div className="live-reactions-wrap">
+              <button type="button" className={`live-round${reactionsOpen ? ' is-active' : ''}`} onClick={() => setReactionsOpen((open) => !open)} aria-expanded={reactionsOpen} aria-haspopup="true" aria-label="Reactions" title="Reactions">
+                <SmilePlus size={20} />
+              </button>
+              {reactionsOpen && (
+                <div className="live-reactions-menu" role="group" aria-label="Send a reaction">
+                  <div className="live-reactions-row">
+                    {REACTIONS.map((emoji) => (
+                      <button key={emoji} type="button" onClick={() => sendReaction(emoji)} aria-label={`Send ${emoji}`}>{emoji}</button>
+                    ))}
+                  </div>
+                  <label className="live-reactions-toggle">
+                    <input type="checkbox" checked={gesturesOn} onChange={toggleGestures} />
+                    <span>
+                      React with hand gestures
+                      <small>
+                        {gestureStatus === 'loading' ? 'Getting ready…'
+                          : gestureStatus === 'unavailable' ? 'Not available on this device.'
+                          : gesturesOn && !cameraOn ? 'Turn your camera on to use gestures.'
+                          : GESTURE_HELP}
+                      </small>
+                    </span>
+                  </label>
+                </div>
+              )}
+            </div>
             <span className="live-controls-divider" aria-hidden="true" />
           </>
         )}

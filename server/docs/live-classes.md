@@ -67,6 +67,16 @@ explains how it works and how to deploy it.
 - **Parent watching quietly.** Opening `/live/<id>?watch=1` (or "Watch quietly instead" in the lobby)
   joins as an `OBSERVER` with no camera or microphone. When the child first joins, the parent gets a
   "your child joined class" email with that link (sent once per class).
+- **Reactions.** Hold up a thumbs up, thumbs down, peace sign, open hand or "rock on" and a big emoji
+  appears over your video on both screens. There's also a reaction button with eight emoji. Gestures are
+  recognised on the device with MediaPipe's Gesture Recognizer (Apache 2.0), about 5 times a second,
+  and no video leaves the browser for this. The model (`client/public/mediapipe/gesture_recognizer.task`)
+  and the WebAssembly runtime (copied from `@mediapipe/tasks-vision` at build time) are served from
+  the site itself, so the CSP needs `'wasm-unsafe-eval'` in `script-src`. A gesture has to be held for
+  half a second, and a second reaction needs a 3-second pause and a change of hand. People can turn
+  gestures off in the reaction menu; it's off by default for browsers in data-saver mode. The server
+  only relays the eight known emoji (socket `reaction` → `peer-reaction`), rate limited, and watchers
+  can't send them.
 - **Connection quality.** Each browser reads `getStats()` every 3 seconds (round trip, packet loss,
   bandwidth) and shows "your network is weak" before a call breaks.
 - **Whiteboard pictures.** The board is saved as an image (`livewhiteboardsnapshots`, up to 20 per class)

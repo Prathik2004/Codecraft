@@ -1,5 +1,35 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig, loadEnv } from 'vite'
+import { createReadStream, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
+
+/**
+ * Serves MediaPipe's WebAssembly runtime (for gesture reactions in live classes) from this site at
+ * /mediapipe/, straight from node_modules, so it always matches the installed library and no CDN
+ * is needed. The model file itself lives in public/mediapipe/.
+ */
+function mediapipeWasm(): Plugin {
+  const wasmDir = join(dirname(createRequire(import.meta.url).resolve('@mediapipe/tasks-vision')), 'wasm')
+  const files = ['vision_wasm_internal.js', 'vision_wasm_internal.wasm']
+  const typeOf = (file: string) => (file.endsWith('.wasm') ? 'application/wasm' : 'text/javascript')
+  return {
+    name: 'mediapipe-wasm',
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const file = files.find((name) => request.url?.split('?')[0] === `/mediapipe/${name}`)
+        if (!file) return next()
+        response.setHeader('Content-Type', typeOf(file))
+        createReadStream(join(wasmDir, file)).pipe(response)
+      })
+    },
+    generateBundle() {
+      for (const file of files) {
+        this.emitFile({ type: 'asset', fileName: `mediapipe/${file}`, source: readFileSync(join(wasmDir, file)) })
+      }
+    },
+  }
+}
 
 function port(value: string | undefined, fallback: number, name: string): number {
   if (value === undefined || value === '') return fallback
@@ -17,7 +47,7 @@ export default defineConfig(({ mode }) => {
   const backendPort = port(env.VITE_BACKEND_PORT, 3000, 'VITE_BACKEND_PORT')
 
   return {
-    plugins: [react()],
+    plugins: [react(), mediapipeWasm()],
     server: {
       host: '127.0.0.1',
       port: frontendPort,
