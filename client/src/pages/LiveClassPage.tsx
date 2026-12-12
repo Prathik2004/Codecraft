@@ -655,8 +655,14 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
           {room.captionsOn && <span className="live-chip"><Captions size={12} /> Captions on</span>}
           {room.recording && <span className="live-recording-badge"><Circle size={10} fill="currentColor" /> Recording</span>}
           {room.status === 'reconnecting' && <span className="live-chip live-chip-warn">Reconnecting…</span>}
+          {room.status === 'connecting' && <span className="live-chip">Connecting…</span>}
         </div>
       </header>
+      {room.status === 'connecting' && room.connectFailures >= 3 && (
+        <p className="live-network-banner" role="status">
+          We can’t reach the class server yet and are still trying. Check your internet connection. If it keeps happening, tell your teacher or support.
+        </p>
+      )}
       {room.ownQuality === 'poor' && room.status === 'joined' && (
         <p className="live-network-banner" role="status">Your network is weak. Turning off your camera can help the class stay smooth.</p>
       )}

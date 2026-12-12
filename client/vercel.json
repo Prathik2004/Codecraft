@@ -5,7 +5,11 @@
       "destination": "https://codecraft.pntr.dev/api/:path*"
     },
     {
-      "source": "/((?!api/|code-runner\\.html).*)",
+      "source": "/socket.io/:path*",
+      "destination": "https://codecraft.pntr.dev/socket.io/:path*"
+    },
+    {
+      "source": "/((?!api/|socket\\.io/|code-runner\\.html).*)",
       "destination": "/index.html"
     }
   ],
