@@ -81,6 +81,23 @@ jobs:
             echo "server=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # Compile here, not on EC2: running tsc on the small instance next to the live API can run
+      # out of memory and get killed.
+      - uses: actions/setup-node@v4
+        if: steps.changes.outputs.server == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Build the API
+        if: steps.changes.outputs.server == 'true'
+        working-directory: server
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          tar -czf "$RUNNER_TEMP/codecraft-dist.tgz" -C dist .
+
       - name: Set up SSH
         if: steps.changes.outputs.server == 'true'
         env:
@@ -98,9 +115,12 @@ jobs:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
           APP_DIR: ${{ vars.EC2_APP_DIR || '~/Codecraft' }}
+          DEPLOY_SHA: ${{ github.sha }}
         run: |
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$EC2_USER@$EC2_HOST" \
-            "APP_DIR=$APP_DIR bash -s" <<'REMOTE'
+            "cat > /tmp/codecraft-dist.tgz" < "$RUNNER_TEMP/codecraft-dist.tgz"
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$EC2_USER@$EC2_HOST" \
+            "APP_DIR=$APP_DIR DEPLOY_SHA=$DEPLOY_SHA bash -s" <<'REMOTE'
           set -euo pipefail
 
           # Non-interactive SSH sessions do not load nvm, so load it by hand.
@@ -110,11 +130,17 @@ jobs:
 
           cd "$APP_DIR"
           git fetch origin main
-          git merge --ff-only origin/main
+          git merge --ff-only "$DEPLOY_SHA"
 
           cd server
           npm ci --no-audit --no-fund
-          npm run build
+          # Use the build made in CI for this exact commit.
+          rm -rf dist.next
+          mkdir dist.next
+          tar -xzf /tmp/codecraft-dist.tgz -C dist.next
+          rm -f /tmp/codecraft-dist.tgz
+          rm -rf dist
+          mv dist.next dist
 
           pm2 restart codecraft-api --update-env \
             || pm2 start dist/main.js --name codecraft-api
