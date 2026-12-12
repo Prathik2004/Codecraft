@@ -11,6 +11,7 @@ import {
   CreateResourceDto,
   UpdateCourseDto,
   UpdateLessonDto,
+  UpdateModuleDto,
   UploadLessonAssetDto,
 } from '../dto/workspace.dto';
 import {
@@ -18,6 +19,7 @@ import {
   validateLessonAsset,
   type LessonAssetFile,
 } from '../../storage/lesson-asset';
+import { ClassSessionStatus } from '../schemas/class-session.schema';
 import type { Id } from './workspace-time';
 import { WorkspaceDomain } from './workspace-domain';
 
@@ -422,5 +424,107 @@ export class CoursesService extends WorkspaceDomain {
       }
       throw error;
     }
+  }
+
+  private async requireTeacherModule(teacherId: Id, moduleId: Id) {
+    const module = await this.modules.findById(moduleId).lean().exec();
+    if (!module) throw new NotFoundException('Module not found');
+    await this.requireTeacherCourse(teacherId, module.courseId);
+    return module;
+  }
+
+  async updateModule(
+    user: AuthenticatedUser,
+    moduleIdValue: string,
+    input: UpdateModuleDto,
+  ) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const moduleId = this.objectId(moduleIdValue, 'moduleId');
+    const module = await this.requireTeacherModule(teacherId, moduleId);
+    try {
+      const updated = await this.modules
+        .findOneAndUpdate(
+          { _id: moduleId, courseId: module.courseId },
+          { $set: input },
+          { new: true, runValidators: true },
+        )
+        .lean()
+        .exec();
+      if (!updated) throw new NotFoundException('Module not found');
+      return updated;
+    } catch (error) {
+      if (this.isDuplicateKey(error)) {
+        throw new ConflictException('A module already uses that position');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Deletes a module with its lessons and their resources. Refused while any of
+   * those lessons is still used by an active assignment or quiz, or by a class
+   * that has not happened yet, so learners never lose work they can see.
+   */
+  async deleteModule(user: AuthenticatedUser, moduleIdValue: string) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const moduleId = this.objectId(moduleIdValue, 'moduleId');
+    const module = await this.requireTeacherModule(teacherId, moduleId);
+    const storageKeys = await this.inTransaction(async (session) => {
+      const lessons = await this.lessons
+        .find({ moduleId })
+        .select('_id expectedImageKey')
+        .session(session)
+        .lean()
+        .exec();
+      const lessonIds = lessons.map((lesson) => lesson._id);
+      const resources = lessonIds.length
+        ? await this.resources
+            .find({ lessonId: { $in: lessonIds } })
+            .select('storageKey')
+            .session(session)
+            .lean()
+            .exec()
+        : [];
+      if (lessonIds.length) {
+        const [assignments, quizzes, upcomingClasses] = await Promise.all([
+          this.assignments
+            .countDocuments({ lessonId: { $in: lessonIds }, isActive: true })
+            .session(session),
+          this.quizzes
+            .countDocuments({ lessonId: { $in: lessonIds }, isActive: true })
+            .session(session),
+          this.classSessions
+            .countDocuments({
+              lessonId: { $in: lessonIds },
+              status: ClassSessionStatus.SCHEDULED,
+            })
+            .session(session),
+        ]);
+        if (assignments + quizzes + upcomingClasses > 0) {
+          throw new ConflictException(
+            'This module has classes that are still used by assignments, quizzes or scheduled sessions. Delete or move those first.',
+          );
+        }
+        await this.resources.deleteMany(
+          { lessonId: { $in: lessonIds } },
+          { session },
+        );
+        await this.lessons.deleteMany({ moduleId }, { session });
+      }
+      await this.modules.deleteOne(
+        { _id: moduleId, courseId: module.courseId },
+        { session },
+      );
+      return [
+        ...resources.map((resource) => resource.storageKey),
+        ...lessons.map((lesson) => lesson.expectedImageKey),
+      ].filter((key): key is string => Boolean(key));
+    });
+    // Stored files go only after the delete has committed. A file that fails to
+    // delete is left behind rather than failing a delete that already happened.
+    await Promise.allSettled(
+      storageKeys.map((key) => this.storage.deleteObject(key)),
+    );
+    return { success: true };
   }
 }

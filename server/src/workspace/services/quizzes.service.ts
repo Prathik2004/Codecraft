@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '../../common/http-error';
 import type { AuthenticatedUser } from '../../auth/interfaces/jwt-payload.interface';
+import type { UpdateQuizDto } from '../dto/workspace.dto';
 import { WorkspaceDomain } from './workspace-domain';
 
 /** Quizzes and quiz attempts. */
@@ -52,7 +53,7 @@ export class QuizzesService extends WorkspaceDomain {
   async listTeacherQuizzes(user: AuthenticatedUser, limit = 100) {
     const teacherId = this.objectId(user.id, 'user id');
     return this.quizzes
-      .find({ teacherId })
+      .find({ teacherId, isActive: true })
       .select('_id courseId lessonId title questions isActive createdAt')
       .sort({ createdAt: -1 })
       .limit(Math.min(Math.max(limit, 1), 200))
@@ -249,5 +250,67 @@ export class QuizzesService extends WorkspaceDomain {
       }
       throw error;
     }
+  }
+
+  async updateQuiz(
+    user: AuthenticatedUser,
+    quizIdValue: string,
+    input: UpdateQuizDto,
+  ) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const quizId = this.objectId(quizIdValue, 'quizId');
+    const quiz = await this.quizzes
+      .findOne({ _id: quizId, teacherId, isActive: true })
+      .select('_id')
+      .lean()
+      .exec();
+    if (!quiz) throw new NotFoundException('Quiz not found');
+    const set: Record<string, unknown> = {};
+    if (input.title !== undefined) set.title = input.title;
+    if (input.questions !== undefined) {
+      // Changing questions after learners have answered would make their saved
+      // scores wrong, so only the title can change from then on.
+      const attempts = await this.quizAttempts.countDocuments({ quizId });
+      if (attempts > 0) {
+        throw new ConflictException(
+          'Learners have already taken this quiz, so its questions can no longer change. Create a new quiz instead.',
+        );
+      }
+      for (const question of input.questions) {
+        if (question.correctChoice >= question.choices.length) {
+          throw new BadRequestException(
+            'correctChoice must refer to an existing question choice',
+          );
+        }
+      }
+      set.questions = input.questions.map((question) => ({
+        ...question,
+        points: question.points ?? 1,
+      }));
+    }
+    const updated = await this.quizzes
+      .findOneAndUpdate(
+        { _id: quizId, teacherId, isActive: true },
+        { $set: set },
+        { new: true, runValidators: true },
+      )
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Quiz not found');
+    return updated;
+  }
+
+  /** Hides the quiz from learners. Past attempts and scores are kept. */
+  async deleteQuiz(user: AuthenticatedUser, quizIdValue: string) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const quizId = this.objectId(quizIdValue, 'quizId');
+    const result = await this.quizzes.updateOne(
+      { _id: quizId, teacherId, isActive: true },
+      { $set: { isActive: false } },
+    );
+    if (result.matchedCount === 0) {
+      throw new NotFoundException('Quiz not found');
+    }
+    return { success: true };
   }
 }

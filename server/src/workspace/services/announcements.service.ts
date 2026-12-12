@@ -1,5 +1,6 @@
 import { NotFoundException } from '../../common/http-error';
 import type { AuthenticatedUser } from '../../auth/interfaces/jwt-payload.interface';
+import type { UpdateAnnouncementDto } from '../dto/workspace.dto';
 import { WorkspaceDomain } from './workspace-domain';
 
 /** Course announcements. */
@@ -89,5 +90,40 @@ export class AnnouncementsService extends WorkspaceDomain {
       .populate({ path: 'courseId', select: 'title' })
       .lean()
       .exec();
+  }
+
+  async updateAnnouncement(
+    user: AuthenticatedUser,
+    announcementIdValue: string,
+    input: UpdateAnnouncementDto,
+  ) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const announcementId = this.objectId(announcementIdValue, 'announcementId');
+    const updated = await this.announcements
+      .findOneAndUpdate(
+        { _id: announcementId, teacherId },
+        { $set: input },
+        { new: true, runValidators: true },
+      )
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Announcement not found');
+    return updated;
+  }
+
+  async deleteAnnouncement(
+    user: AuthenticatedUser,
+    announcementIdValue: string,
+  ) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const announcementId = this.objectId(announcementIdValue, 'announcementId');
+    const result = await this.announcements.deleteOne({
+      _id: announcementId,
+      teacherId,
+    });
+    if (result.deletedCount === 0) {
+      throw new NotFoundException('Announcement not found');
+    }
+    return { success: true };
   }
 }

@@ -5,10 +5,12 @@ import {
   useCreateLessonMutation,
   useCreateModuleMutation,
   useCreateQuizMutation,
+  useDeleteQuizMutation,
   useGetTeacherCoursesQuery,
   useGetTeacherCurriculumQuery,
   useGetTeacherQuizzesQuery,
   useUpdateLessonMutation,
+  useUpdateQuizMutation,
   useUploadLessonAssetMutation,
 } from '../../store/api'
 import {
@@ -19,7 +21,7 @@ import {
   QueryFeedback,
 } from '../PortalShared'
 import { FileDropzone } from '../../components/FileDropzone'
-import { QuizBuilder } from '../../components/QuizBuilder'
+import { QuizBuilder, type QuizDraft } from '../../components/QuizBuilder'
 import {
   asArray,
   asObject,
@@ -28,6 +30,18 @@ import {
   valueText,
 } from '../portal-utils'
 import type { ApiObject } from '../portal-utils'
+
+/** A saved quiz as the quiz builder edits it. */
+function quizDraftOf(quiz: ApiObject): QuizDraft {
+  return {
+    title: valueText(quiz.title, ''),
+    questions: asArray(quiz.questions).map((question) => ({
+      prompt: valueText(question.prompt, ''),
+      choices: Array.isArray(question.choices) ? question.choices.map(String) : [],
+      correctChoice: Number(question.correctChoice) || 0,
+    })),
+  }
+}
 
 export function TeacherCourses({ accessToken }: { accessToken: string | null }) {
   const actions = usePortalActions()
@@ -126,6 +140,10 @@ function CourseCurriculum({
   const [uploadLessonAsset] = useUploadLessonAssetMutation()
   const [addLessonResource] = useAddLessonResourceMutation()
   const [createQuiz] = useCreateQuizMutation()
+  const [updateQuiz] = useUpdateQuizMutation()
+  const [deleteQuiz] = useDeleteQuizMutation()
+  const [editingQuizId, setEditingQuizId] = useState<string | null>(null)
+  const [deletingQuizId, setDeletingQuizId] = useState<string | null>(null)
   useEffect(() => {
     if (
       curriculum.isLoading
@@ -385,12 +403,92 @@ function CourseCurriculum({
                   ? <p className="portal-modal-hint">No quizzes for this class yet.</p>
                   : (
                     <div className="portal-list">
-                      {classQuizzes.map((quiz) => (
-                        <article className="portal-list-item" key={idOf(quiz)}>
-                          <div><strong>{valueText(quiz.title)}</strong></div>
-                          <span>{asArray(quiz.questions).length} question{asArray(quiz.questions).length === 1 ? '' : 's'}</span>
-                        </article>
-                      ))}
+                      {classQuizzes.map((quiz) => {
+                        const quizId = idOf(quiz)
+                        const questionCount = asArray(quiz.questions).length
+                        if (editingQuizId === quizId) {
+                          return (
+                            <article className="portal-list-item portal-list-item-column" key={quizId}>
+                              <strong>Edit {valueText(quiz.title, 'quiz')}</strong>
+                              <QuizBuilder
+                                busy={actions.busy}
+                                initial={quizDraftOf(quiz)}
+                                onCancel={() => setEditingQuizId(null)}
+                                onSubmit={async (draft) => {
+                                  const saved = await actions.execute(
+                                    () => updateQuiz({ quizId, body: { title: draft.title, questions: draft.questions } }).unwrap(),
+                                    'Quiz saved',
+                                  )
+                                  if (saved) setEditingQuizId(null)
+                                  return Boolean(saved)
+                                }}
+                              />
+                            </article>
+                          )
+                        }
+                        return (
+                          <article className="portal-list-item portal-list-item-column" key={quizId}>
+                            <div className="portal-list-item">
+                              <div>
+                                <strong>{valueText(quiz.title)}</strong>
+                                <span>{questionCount} question{questionCount === 1 ? '' : 's'}</span>
+                              </div>
+                              {deletingQuizId !== quizId && (
+                                <div className="portal-actions-row">
+                                  <button
+                                    type="button"
+                                    className="portal-button-secondary"
+                                    disabled={actions.busy}
+                                    onClick={() => {
+                                      setDeletingQuizId(null)
+                                      setEditingQuizId(quizId)
+                                    }}
+                                  >
+                                    Edit quiz
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="portal-button-danger"
+                                    disabled={actions.busy}
+                                    onClick={() => setDeletingQuizId(quizId)}
+                                  >
+                                    Delete quiz
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                            {deletingQuizId === quizId && (
+                              <div className="portal-list-item" role="group" aria-label={`Confirm deleting ${valueText(quiz.title, 'quiz')}`}>
+                                <span>Delete “{valueText(quiz.title, 'this quiz')}”? Learners will no longer see it. Scores already given are kept.</span>
+                                <div className="portal-actions-row">
+                                  <button
+                                    type="button"
+                                    className="portal-button-secondary"
+                                    disabled={actions.busy}
+                                    onClick={() => setDeletingQuizId(null)}
+                                  >
+                                    Keep quiz
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="portal-button-danger"
+                                    disabled={actions.busy}
+                                    onClick={async () => {
+                                      const deleted = await actions.execute(
+                                        () => deleteQuiz(quizId).unwrap(),
+                                        'Quiz deleted',
+                                      )
+                                      if (deleted) setDeletingQuizId(null)
+                                    }}
+                                  >
+                                    {actions.busy ? 'Deleting…' : 'Delete quiz'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </article>
+                        )
+                      })}
                     </div>
                   )}
               </section>

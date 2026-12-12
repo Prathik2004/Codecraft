@@ -113,6 +113,10 @@ export class WorkspaceService {
     (...args) => this.courses.getParentCourseCurriculum(...args);
   readonly createModule: CoursesService['createModule'] = (...args) =>
     this.courses.createModule(...args);
+  readonly updateModule: CoursesService['updateModule'] = (...args) =>
+    this.courses.updateModule(...args);
+  readonly deleteModule: CoursesService['deleteModule'] = (...args) =>
+    this.courses.deleteModule(...args);
   readonly createLesson: CoursesService['createLesson'] = (...args) =>
     this.courses.createLesson(...args);
   readonly updateLesson: CoursesService['updateLesson'] = (...args) =>
@@ -155,6 +159,10 @@ export class WorkspaceService {
   // Assignments, homework submissions and teacher review.
   readonly createAssignment: HomeworkService['createAssignment'] = (...args) =>
     this.homework.createAssignment(...args);
+  readonly updateAssignment: HomeworkService['updateAssignment'] = (...args) =>
+    this.homework.updateAssignment(...args);
+  readonly deleteAssignment: HomeworkService['deleteAssignment'] = (...args) =>
+    this.homework.deleteAssignment(...args);
   readonly listTeacherAssignments: HomeworkService['listTeacherAssignments'] = (
     ...args
   ) => this.homework.listTeacherAssignments(...args);
@@ -174,6 +182,10 @@ export class WorkspaceService {
   // Quizzes and quiz attempts.
   readonly createQuiz: QuizzesService['createQuiz'] = (...args) =>
     this.quizzes.createQuiz(...args);
+  readonly updateQuiz: QuizzesService['updateQuiz'] = (...args) =>
+    this.quizzes.updateQuiz(...args);
+  readonly deleteQuiz: QuizzesService['deleteQuiz'] = (...args) =>
+    this.quizzes.deleteQuiz(...args);
   readonly listTeacherQuizzes: QuizzesService['listTeacherQuizzes'] = (
     ...args
   ) => this.quizzes.listTeacherQuizzes(...args);
@@ -196,6 +208,12 @@ export class WorkspaceService {
   readonly createAnnouncement: AnnouncementsService['createAnnouncement'] = (
     ...args
   ) => this.announcements.createAnnouncement(...args);
+  readonly updateAnnouncement: AnnouncementsService['updateAnnouncement'] = (
+    ...args
+  ) => this.announcements.updateAnnouncement(...args);
+  readonly deleteAnnouncement: AnnouncementsService['deleteAnnouncement'] = (
+    ...args
+  ) => this.announcements.deleteAnnouncement(...args);
   readonly listTeacherAnnouncements: AnnouncementsService['listTeacherAnnouncements'] =
     (...args) => this.announcements.listTeacherAnnouncements(...args);
 

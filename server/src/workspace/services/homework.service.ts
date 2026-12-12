@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '../../common/http-error';
 import type { AuthenticatedUser } from '../../auth/interfaces/jwt-payload.interface';
+import type { UpdateAssignmentDto } from '../dto/workspace.dto';
 import { SubmissionStatus } from '../schemas/assignment-submission.schema';
 import { WorkspaceDomain } from './workspace-domain';
 
@@ -342,5 +343,62 @@ export class HomeworkService extends WorkspaceDomain {
     if (!updated)
       throw new ConflictException('Submission changed concurrently');
     return updated;
+  }
+
+  async updateAssignment(
+    user: AuthenticatedUser,
+    assignmentIdValue: string,
+    input: UpdateAssignmentDto,
+  ) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const assignmentId = this.objectId(assignmentIdValue, 'assignmentId');
+    const assignment = await this.assignments
+      .findOne({ _id: assignmentId, teacherId, isActive: true })
+      .select('_id')
+      .lean()
+      .exec();
+    if (!assignment) throw new NotFoundException('Assignment not found');
+    if (input.maxScore !== undefined) {
+      const overScored = await this.submissions.countDocuments({
+        assignmentId,
+        teacherId,
+        status: SubmissionStatus.EVALUATED,
+        score: { $gt: input.maxScore },
+      });
+      if (overScored > 0) {
+        throw new BadRequestException(
+          'maxScore cannot be lower than a score already given for this assignment',
+        );
+      }
+    }
+    const { dueAt, ...fields } = input;
+    const set: Record<string, unknown> = { ...fields };
+    const unset: Record<string, ''> = {};
+    if (dueAt === null) unset.dueAt = '';
+    else if (dueAt !== undefined) set.dueAt = this.date(dueAt, 'dueAt');
+    const updated = await this.assignments
+      .findOneAndUpdate(
+        { _id: assignmentId, teacherId, isActive: true },
+        { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+        { new: true, runValidators: true },
+      )
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Assignment not found');
+    return updated;
+  }
+
+  /** Hides the assignment from learners. Submissions and grades are kept. */
+  async deleteAssignment(user: AuthenticatedUser, assignmentIdValue: string) {
+    const teacherId = this.objectId(user.id, 'user id');
+    const assignmentId = this.objectId(assignmentIdValue, 'assignmentId');
+    const result = await this.assignments.updateOne(
+      { _id: assignmentId, teacherId, isActive: true },
+      { $set: { isActive: false } },
+    );
+    if (result.matchedCount === 0) {
+      throw new NotFoundException('Assignment not found');
+    }
+    return { success: true };
   }
 }
