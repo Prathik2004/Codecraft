@@ -6,7 +6,7 @@ import { ClassSessionStatus } from '../workspace/schemas/class-session.schema';
 import { LiveParticipantRole } from './schemas/live-session-event.schema';
 
 /** The room opens this long before the class starts. */
-export const JOIN_OPENS_MINUTES_BEFORE = 15;
+export const JOIN_OPENS_MINUTES_BEFORE = 30;
 /** And stays open this long after the scheduled end, for classes that run over. */
 export const JOIN_CLOSES_MINUTES_AFTER = 60;
 

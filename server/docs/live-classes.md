@@ -20,7 +20,7 @@ explains how it works and how to deploy it.
 - **Signaling** (`src/live/live.gateway.ts`) runs on Socket.IO on the same port as the API, at path
   `/socket.io`. The handshake carries the user's normal JWT access token. Joining checks that the user
   is the class's teacher or the parent of the class's child, that the class is `SCHEDULED`, and that it
-  is within the join window (15 minutes before the start to 60 minutes after the scheduled end).
+  is within the join window (30 minutes before the start to 60 minutes after the scheduled end).
 - **STUN** lets the browsers find their public addresses. By default these are Google's free public
   servers.
 - **TURN** (optional, self-hosted coturn) relays video for the roughly 10 to 20% of users on networks
@@ -144,7 +144,7 @@ TURN works.
 
 1. Start the API and the client as usual (`npm run start:dev`, `npm run dev`). The Vite dev server
    proxies `/socket.io` to the API.
-2. Schedule a class that starts within the next 15 minutes.
+2. Schedule a class that starts within the next 30 minutes.
 3. Open the class from the teacher portal and click **Join live class**. In another browser, or a
    private window, sign in as the parent and join the same class.
 

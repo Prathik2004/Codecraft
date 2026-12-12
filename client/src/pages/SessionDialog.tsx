@@ -105,7 +105,7 @@ export function SessionDialog({ role, session, onClose }: Props) {
       {scheduled && (
         <section className="portal-session-link">
           <span>Live class room</span>
-          <p className="portal-session-hint">Opens 15 minutes before the class. Video, chat, screen share and whiteboard, right here in Codecraft.</p>
+          <p className="portal-session-hint">Opens 30 minutes before the class. Video, chat, screen share and whiteboard, right here in Codecraft.</p>
           <Link className="portal-button-link" to={`/live/${encodeURIComponent(classId)}`}>
             Join live class
           </Link>

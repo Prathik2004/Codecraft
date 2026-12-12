@@ -350,7 +350,7 @@ function LiveClass({ classId, info, portalPath, onRefresh }: { classId: string; 
             </button>
           ) : !info.hasEnded ? (
             <>
-              <p className="live-warning">The room opens at {formatTime(info.opensAt)}, 15 minutes before the class.</p>
+              <p className="live-warning">The room opens at {formatTime(info.opensAt)}, 30 minutes before the class.</p>
               <button type="button" className="live-button live-button-quiet" onClick={onRefresh}>Check again</button>
             </>
           ) : (
