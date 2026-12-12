@@ -13,6 +13,8 @@ import {
 import { auditErrorMessage } from './common/audit/audit-redact';
 import { auditRouter } from './common/audit/audit.routes';
 import { toApiErrorResponse } from './common/error-response';
+import { globalApiLimiter } from './common/security/rate-limits';
+import { requestGuard } from './common/security/request-guard';
 import { validateEnvironment } from './config/environment';
 import { enquiryRouter } from './enquiries/enquiries.routes';
 import { startReminderScheduler } from './reminders/reminder-scheduler';
@@ -42,15 +44,49 @@ async function bootstrap() {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', trustProxy);
-  app.use(helmet());
+  // This server only returns JSON, so the strictest policy fits: it never loads scripts, frames
+  // or other content. The frontend's own policy is set in client/vercel.json.
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          baseUri: ["'none'"],
+          formAction: ["'none'"],
+        },
+      },
+      crossOriginResourcePolicy: { policy: 'same-site' },
+      strictTransportSecurity: {
+        maxAge: 63_072_000,
+        includeSubDomains: true,
+        preload: false,
+      },
+      referrerPolicy: { policy: 'no-referrer' },
+    }),
+  );
+  app.use((_request, response, next) => {
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=(), payment=()',
+    );
+    next();
+  });
   app.use(
     cors({
       origin: frontendUrl,
       credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+      maxAge: 600,
     }),
   );
-  app.use(express.json({ limit: '1mb' }));
+  app.use('/api', globalApiLimiter);
+  app.use(express.json({ limit: '1mb', strict: true }));
   app.use(cookieParser());
+  app.use(requestGuard);
   app.use(auditContextMiddleware);
 
   app.get('/health', (_request, response) => {
@@ -97,6 +133,12 @@ async function bootstrap() {
   const server = app.listen(port, () => {
     console.info(`Tutoring API listening on port ${port}`);
   });
+  // Drop clients that send headers or bodies very slowly (slowloris-style attacks), and cap how many
+  // requests one kept-alive connection can make. Uploads are limited to 25 MB, so two minutes is ample.
+  server.headersTimeout = 20_000;
+  server.requestTimeout = 120_000;
+  server.keepAliveTimeout = 5_000;
+  server.maxRequestsPerSocket = 1_000;
   const reminders = startReminderScheduler();
   const shutdown = async () => {
     reminders.stop();

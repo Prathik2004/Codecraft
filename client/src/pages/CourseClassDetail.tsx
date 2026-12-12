@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { CodeEditor, type CodeProblem, type EditorLanguage } from '../components/CodeEditor'
-import { asArray, valueText, type ApiObject } from './portal-utils'
+import { SandboxFrame } from '../components/SandboxFrame'
+import { asArray, valueText, type ApiObject, safeHref } from './portal-utils'
 
 interface Props {
   courseTitle: string
@@ -53,7 +54,7 @@ export function CourseClassDetail({ courseTitle, lesson, classNumber, onBack }: 
   const isHtml = ['html-css', 'html', 'css'].includes(language.toLowerCase())
   const resources = asArray(lesson.resources)
   const slides = resources.filter((resource) => ['PDF', 'PPT', 'DOCUMENT'].includes(valueText(resource.type).toUpperCase()))
-  const expectedImageUrl = valueText(lesson.expectedImageUrl, '')
+  const expectedImageUrl = safeHref(lesson.expectedImageUrl, '')
   const expectedResult = valueText(lesson.expectedResult, '')
   const editorLanguage: EditorLanguage = isJavaScript ? 'javascript' : isHtml ? (language.toLowerCase() === 'css' ? 'css' : 'html') : language.toLowerCase() === 'python' ? 'python' : 'text'
   const [code, setCode] = useState(starterCode)
@@ -122,7 +123,7 @@ export function CourseClassDetail({ courseTitle, lesson, classNumber, onBack }: 
         {slides.map((slide, index) => (
           <a
             className="portal-class-download"
-            href={valueText(slide.url, '#')}
+            href={safeHref(slide.url)}
             download={valueText(slide.originalName, valueText(slide.title, 'slides'))}
             target="_blank"
             rel="noreferrer"
@@ -166,12 +167,7 @@ export function CourseClassDetail({ courseTitle, lesson, classNumber, onBack }: 
         <section className="portal-class-result-card">
           <span className="portal-class-step">// 3 · output</span>
           {outputDocument ? (
-            <iframe
-              ref={frameRef}
-              title="Code output preview"
-              sandbox="allow-scripts"
-              srcDoc={outputDocument}
-            />
+            <SandboxFrame ref={frameRef} title="Code output preview" document={outputDocument} />
           ) : isJavaScript ? (
             <>
               <span className="portal-class-console-label">Console</span>
@@ -190,7 +186,7 @@ export function CourseClassDetail({ courseTitle, lesson, classNumber, onBack }: 
       </div>
 
       {resources.filter((resource) => !slides.includes(resource)).map((resource, index) => (
-        <a className="portal-class-resource" href={valueText(resource.url, '#')} target="_blank" rel="noreferrer" key={`${lessonId}-${index}`}>
+        <a className="portal-class-resource" href={safeHref(resource.url)} target="_blank" rel="noreferrer" key={`${lessonId}-${index}`}>
           {valueText(resource.title, 'Course resource')} · {valueText(resource.type)}
         </a>
       ))}
