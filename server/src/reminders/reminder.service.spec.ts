@@ -108,7 +108,7 @@ describe('ReminderService', () => {
       childId: child._id,
       courseId: 'course-1',
       title: 'Loops',
-      scheduledAt: new Date('2026-12-13T08:00:00Z'),
+      scheduledAt: new Date('2026-12-12T10:40:00Z'),
       durationMinutes: 60,
     };
 
@@ -142,14 +142,14 @@ describe('ReminderService', () => {
       );
     });
 
-    it('only looks at scheduled classes inside the next 24 hours', async () => {
+    it('only looks at scheduled classes starting within the next hour', async () => {
       const find = jest
         .spyOn(ClassSessionModel, 'find')
         .mockReturnValue(query([]));
       await service.sendClassReminders(now);
       expect(find).toHaveBeenCalledWith({
         status: 'SCHEDULED',
-        scheduledAt: { $gt: now, $lte: new Date('2026-12-13T10:00:00Z') },
+        scheduledAt: { $gt: now, $lte: new Date('2026-12-12T11:00:00Z') },
       });
     });
 
@@ -159,7 +159,7 @@ describe('ReminderService', () => {
         .mockReturnValue(query([upcoming]));
       await service.sendClassReminders(now);
       find.mockReturnValue(
-        query([{ ...upcoming, scheduledAt: new Date('2026-12-13T09:00:00Z') }]),
+        query([{ ...upcoming, scheduledAt: new Date('2026-12-12T10:50:00Z') }]),
       );
       await service.sendClassReminders(now);
       expect(email.sendClassReminderEmail).toHaveBeenCalledTimes(2);

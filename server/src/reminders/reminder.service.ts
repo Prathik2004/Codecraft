@@ -41,7 +41,7 @@ export interface ReminderSettings {
 }
 
 export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
-  classLeadMs: 24 * HOUR,
+  classLeadMs: HOUR,
   invoiceDueSoonMs: 3 * DAY,
   invoiceOverdueEveryMs: 7 * DAY,
   invoiceOverdueMaxReminders: 3,
