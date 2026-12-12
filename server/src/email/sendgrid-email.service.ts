@@ -2,6 +2,18 @@ import sgMail from '@sendgrid/mail';
 import { BRAND_NAME, type RenderedEmail } from './templates/layout';
 import { passwordResetTemplate } from './templates/password-reset.template';
 import { studentEnrollmentTemplate } from './templates/student-enrollment.template';
+import {
+  classReminderTemplate,
+  type ClassReminderTemplateData,
+} from './templates/class-reminder.template';
+import {
+  invoiceReminderTemplate,
+  type InvoiceReminderTemplateData,
+} from './templates/invoice-reminder.template';
+import {
+  assignmentPostedTemplate,
+  type AssignmentPostedTemplateData,
+} from './templates/assignment-posted.template';
 
 export type EmailDeliveryErrorCode =
   'SENDGRID_NOT_CONFIGURED' | 'SENDGRID_DELIVERY_FAILED';
@@ -30,6 +42,16 @@ export interface PasswordResetEmail {
   token: string;
   expiresInMinutes: number;
 }
+
+export type ClassReminderEmail = Omit<ClassReminderTemplateData, 'portalUrl'> & {
+  recipientEmail: string;
+};
+export type InvoiceReminderEmail = Omit<InvoiceReminderTemplateData, 'portalUrl'> & {
+  recipientEmail: string;
+};
+export type AssignmentPostedEmail = Omit<AssignmentPostedTemplateData, 'portalUrl'> & {
+  recipientEmail: string;
+};
 
 interface DeliveryConfig {
   apiKey: string;
@@ -87,6 +109,24 @@ export class SendGridEmailService {
       loginUrl: appLink(config.frontendUrl, '/login'),
     });
     await this.deliver(config, details.recipientEmail, details.recipientName, email);
+  }
+
+  async sendClassReminderEmail({ recipientEmail, ...data }: ClassReminderEmail): Promise<void> {
+    const config = deliveryConfig();
+    const email = classReminderTemplate({ ...data, portalUrl: appLink(config.frontendUrl, '/parent') });
+    await this.deliver(config, recipientEmail, data.recipientName, email);
+  }
+
+  async sendInvoiceReminderEmail({ recipientEmail, ...data }: InvoiceReminderEmail): Promise<void> {
+    const config = deliveryConfig();
+    const email = invoiceReminderTemplate({ ...data, portalUrl: appLink(config.frontendUrl, '/parent') });
+    await this.deliver(config, recipientEmail, data.recipientName, email);
+  }
+
+  async sendAssignmentPostedEmail({ recipientEmail, ...data }: AssignmentPostedEmail): Promise<void> {
+    const config = deliveryConfig();
+    const email = assignmentPostedTemplate({ ...data, portalUrl: appLink(config.frontendUrl, '/parent') });
+    await this.deliver(config, recipientEmail, data.recipientName, email);
   }
 
   private async deliver(

@@ -61,6 +61,7 @@ import {
   SendGridEmailService,
   type StudentRegistrationEmail,
 } from '../email/sendgrid-email.service';
+import { ReminderService } from '../reminders/reminder.service';
 
 type Id = string;
 type QuerySession = { session?: ClientSession };
@@ -175,6 +176,7 @@ export class WorkspaceService {
   private readonly announcements = AnnouncementModel;
   private readonly storage = new S3Storage();
   private readonly email = new SendGridEmailService();
+  private readonly reminders = new ReminderService(this.email);
 
   constructor(private readonly connection: Connection) {}
 
@@ -2495,7 +2497,7 @@ export class WorkspaceService {
         );
       }
     }
-    return this.assignments.create({
+    const assignment = await this.assignments.create({
       teacherId,
       courseId,
       lessonId,
@@ -2506,6 +2508,13 @@ export class WorkspaceService {
       maxScore: input.maxScore ?? 100,
       dueAt: input.dueAt ? this.date(input.dueAt, 'dueAt') : undefined,
     });
+    // Email parents in the background; a failed email never fails the request.
+    this.reminders
+      .notifyAssignmentPosted(assignment._id)
+      .catch((error: unknown) =>
+        console.error('New homework email failed', error),
+      );
+    return assignment;
   }
 
   async listTeacherAssignments(user: AuthenticatedUser, limit = 100) {
