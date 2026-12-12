@@ -15,7 +15,7 @@ import {
 import {
   EmailDeliveryError,
   type StudentRegistrationEmail,
-} from '../../email/sendgrid-email.service';
+} from '../../email/email.service';
 import { WorkspaceDomain } from './workspace-domain';
 
 /** Teacher rosters, parent invitations and parent-managed children. */

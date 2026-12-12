@@ -17,6 +17,8 @@ import { globalApiLimiter } from './common/security/rate-limits';
 import { requestGuard } from './common/security/request-guard';
 import { validateEnvironment } from './config/environment';
 import { enquiryRouter } from './enquiries/enquiries.routes';
+import { gmailRouter } from './email/gmail/gmail.routes';
+import { startGmailWatchScheduler } from './email/gmail/gmail-watch-scheduler';
 import { startReminderScheduler } from './reminders/reminder-scheduler';
 import { attachLiveGateway } from './live/live.gateway';
 import { liveRouter } from './live/live.routes';
@@ -102,6 +104,7 @@ async function bootstrap() {
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/enquiries', enquiryRouter);
   app.use('/api/v1/audit', auditRouter);
+  app.use('/api/v1/gmail', gmailRouter);
   app.use('/api/v1/live', liveRouter);
   app.use('/api/v1', workspaceRouter);
 
@@ -143,6 +146,7 @@ async function bootstrap() {
   server.keepAliveTimeout = 5_000;
   server.maxRequestsPerSocket = 1_000;
   const reminders = startReminderScheduler();
+  const gmailWatches = startGmailWatchScheduler();
   // Live classes: WebRTC signaling over Socket.IO on the same port (path /socket.io).
   const liveGateway = attachLiveGateway(server, {
     corsOrigin: frontendUrl,
@@ -150,6 +154,7 @@ async function bootstrap() {
   });
   const shutdown = async () => {
     reminders.stop();
+    gmailWatches.stop();
     await liveGateway.close();
     server.close();
     await mongoose.disconnect();

@@ -1,5 +1,5 @@
 import type { Connection } from 'mongoose';
-import { SendGridEmailService } from '../email/sendgrid-email.service';
+import { EmailService } from '../email/email.service';
 import { S3Storage } from '../storage/s3-storage';
 import { TeacherProfileService } from './services/teacher-profile.service';
 import { OverviewService } from './services/overview.service';
@@ -33,7 +33,7 @@ export class WorkspaceService {
 
   constructor(connection: Connection) {
     const storage = new S3Storage();
-    const email = new SendGridEmailService();
+    const email = new EmailService();
     this.teacherProfile = new TeacherProfileService(connection, storage, email);
     this.overview = new OverviewService(connection, storage, email);
     this.students = new StudentsService(connection, storage, email);

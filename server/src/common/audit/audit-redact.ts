@@ -45,8 +45,12 @@ export function auditErrorMessage(error: unknown): string | undefined {
         ? error
         : undefined;
   if (!raw) return undefined;
-  return raw
-    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
-    .replace(/SG\.[\w-]+\.[\w-]+/g, '[redacted]')
-    .slice(0, 1_000);
+  return (
+    raw
+      .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+      // Google OAuth access tokens (ya29.…) and refresh tokens (1//…).
+      .replace(/ya29\.[\w.-]+/g, '[redacted]')
+      .replace(/\b1\/\/[\w-]{20,}/g, '[redacted]')
+      .slice(0, 1_000)
+  );
 }

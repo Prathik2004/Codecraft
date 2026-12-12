@@ -8,7 +8,7 @@ import {
   TeacherModel,
   UserModel,
 } from '../db/models';
-import { SendGridEmailService } from '../email/sendgrid-email.service';
+import { EmailService } from '../email/email.service';
 import type { AgendaItem } from './schemas/live-class-record.schema';
 import type {
   LiveEventType,
@@ -94,10 +94,7 @@ function toChatMessage(message: {
 const upsert = { upsert: true, setDefaultsOnInsert: true, runValidators: true };
 
 export function createMongoLiveStore(
-  email: Pick<
-    SendGridEmailService,
-    'sendChildJoinedClassEmail'
-  > = new SendGridEmailService(),
+  email: Pick<EmailService, 'sendChildJoinedClassEmail'> = new EmailService(),
 ): LiveStore {
   return {
     recordEvent: async (event) => {
@@ -181,13 +178,22 @@ export function createMongoLiveStore(
             .lean()
             .exec(),
           TeacherModel.findById(session.teacherId)
-            .select('name timeZone')
+            .select('name email timeZone')
             .lean()
             .exec(),
         ]);
         if (!parent?.email || !child) return;
         const timeZone = teacher?.timeZone || 'UTC';
         await email.sendChildJoinedClassEmail({
+          ...(teacher
+            ? {
+                sender: {
+                  teacherId: teacher._id,
+                  name: teacher.name,
+                  email: teacher.email,
+                },
+              }
+            : {}),
           recipientEmail: parent.email,
           recipientName: parent.name,
           learnerName: child.firstName,

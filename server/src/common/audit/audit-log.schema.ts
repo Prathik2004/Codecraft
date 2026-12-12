@@ -7,7 +7,7 @@ export enum AuditCategory {
   DATA = 'DATA',
   /** An API request reached the server (every method, including reads). */
   HTTP = 'HTTP',
-  /** An email was handed to SendGrid, or failed to be. */
+  /** An email was sent through Gmail (or failed to be), or a sent email bounced. */
   EMAIL = 'EMAIL',
   /** Sign-up, sign-in, sign-out, session refresh and password changes. */
   AUTH = 'AUTH',
@@ -26,6 +26,12 @@ export enum AuditAction {
   PASSWORD_CHANGE = 'PASSWORD_CHANGE',
   PASSWORD_RESET_REQUEST = 'PASSWORD_RESET_REQUEST',
   PASSWORD_RESET = 'PASSWORD_RESET',
+  /** A delivery failure notice (bounce) arrived for an email we sent. */
+  EMAIL_BOUNCE = 'EMAIL_BOUNCE',
+  GMAIL_CONNECT = 'GMAIL_CONNECT',
+  GMAIL_DISCONNECT = 'GMAIL_DISCONNECT',
+  /** Google refused a teacher's stored Gmail token; they must reconnect. */
+  GMAIL_RECONNECT_REQUIRED = 'GMAIL_RECONNECT_REQUIRED',
 }
 
 export enum AuditOutcome {
@@ -70,17 +76,26 @@ export interface AuditHttpDetails {
 }
 
 export interface AuditEmailDetails {
-  provider: 'sendgrid';
+  provider: 'gmail';
   /** Which template was sent, e.g. `password-reset`. */
   template: string;
   to: string;
   toName?: string;
+  /** The Gmail address the message was sent from. */
   from?: string;
   subject?: string;
-  /** SendGrid's `X-Message-Id`, which matches its Activity Feed and event webhooks. */
+  /** Gmail's message id (open it at https://mail.google.com/mail/u/0/#all/<id> in the sender's mailbox). */
   messageId?: string;
-  /** HTTP status SendGrid answered with (202 when accepted). */
+  /** Gmail's thread id. Bounces arrive in the same thread, which is how they are matched. */
+  threadId?: string;
+  /** Whose mailbox sent it: the teacher's connected Gmail or the shared Codecraft account. */
+  sentVia?: 'teacher' | 'codecraft';
+  /** Why a teacher email went from the Codecraft account instead, e.g. `TEACHER_GMAIL_NOT_CONNECTED`. */
+  fallbackReason?: string;
+  /** HTTP status Gmail answered with when it refused the message. */
   providerStatusCode?: number;
+  /** For EMAIL_BOUNCE entries: the Gmail id of the delivery failure notice. */
+  bounceMessageId?: string;
   /** Non-secret facts about the email, e.g. the learner's name or link expiry. */
   metadata?: Record<string, unknown>;
 }
@@ -162,3 +177,4 @@ AuditLogSchema.index({ category: 1, occurredAt: -1 });
 AuditLogSchema.index({ requestId: 1 });
 AuditLogSchema.index({ 'email.to': 1, occurredAt: -1 }, { sparse: true });
 AuditLogSchema.index({ 'auth.email': 1, occurredAt: -1 }, { sparse: true });
+AuditLogSchema.index({ 'email.threadId': 1 }, { sparse: true });
