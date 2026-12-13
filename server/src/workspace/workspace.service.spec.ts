@@ -124,6 +124,10 @@ describe('WorkspaceService teacher visibility', () => {
       jest
         .spyOn(ClassSessionModel, 'find')
         .mockReturnValue(existingClassesQuery as never);
+      const modulesQuery = classesQuery();
+      jest
+        .spyOn(CourseModuleModel, 'find')
+        .mockReturnValue(modulesQuery as never);
 
       await expect(
         service.enrollChild(teacher, childId.toString(), {

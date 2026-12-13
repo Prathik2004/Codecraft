@@ -5,7 +5,11 @@ import {
   AuditOutcome,
 } from './audit-log.schema';
 import { SECRET_KEY, sanitizeForAudit } from './audit-redact';
-import { buildAuditEntry, insertAuditEntry } from './audit-writer';
+import {
+  buildAuditEntry,
+  insertAuditEntries,
+  insertAuditEntry,
+} from './audit-writer';
 
 type AuditAction = 'CREATE' | 'UPDATE' | 'DELETE';
 type Snapshot = Record<string, unknown> | null;
@@ -13,16 +17,19 @@ type LeanQuery<T> = {
   session: (session: ClientSession | null) => LeanQuery<T>;
   lean: () => { exec: () => Promise<T> };
 };
+type AuditCollectionLike = {
+  insertOne: (
+    doc: object,
+    options?: { session?: ClientSession },
+  ) => Promise<unknown>;
+  insertMany: (
+    docs: object[],
+    options?: { session?: ClientSession; ordered?: boolean },
+  ) => Promise<unknown>;
+};
 type AuditModelLike = {
   modelName: string;
-  db: {
-    collection: (name: string) => {
-      insertOne: (
-        doc: object,
-        options?: { session?: ClientSession },
-      ) => Promise<unknown>;
-    };
-  };
+  db: { collection: (name: string) => AuditCollectionLike };
   findById: (id: unknown) => LeanQuery<Snapshot>;
   findOne: (filter: object) => LeanQuery<Snapshot>;
   find: (filter: object) => {
@@ -107,28 +114,18 @@ function buildChanges(
   return changes;
 }
 
-async function writeAudit(
-  model: {
-    db: {
-      collection: (name: string) => {
-        insertOne: (
-          doc: object,
-          options?: { session?: ClientSession },
-        ) => Promise<unknown>;
-      };
-    };
-    modelName: string;
-  },
+/** Builds the audit entry for one change, or null when nothing worth recording changed. */
+function auditEntryFor(
+  modelName: string,
   action: AuditAction,
   id: unknown,
   before: Snapshot,
   after: Snapshot,
-  session?: ClientSession,
-): Promise<void> {
-  if (model.modelName === 'AuditLog') return;
+) {
+  if (modelName === 'AuditLog') return null;
 
   const changes = buildChanges(before, after);
-  if (changes.length === 0) return;
+  if (changes.length === 0) return null;
 
   const entityId =
     id instanceof Types.ObjectId
@@ -137,17 +134,55 @@ async function writeAudit(
         ? String(id)
         : undefined;
 
-  await insertAuditEntry(
-    buildAuditEntry({
-      category: AuditCategory.DATA,
-      action: AuditActionEnum[action],
-      outcome: AuditOutcome.SUCCESS,
-      entity: model.modelName,
-      entityId,
-      changes,
-    }),
-    { session, connection: model.db as never },
-  );
+  return buildAuditEntry({
+    category: AuditCategory.DATA,
+    action: AuditActionEnum[action],
+    outcome: AuditOutcome.SUCCESS,
+    entity: modelName,
+    entityId,
+    changes,
+  });
+}
+
+async function writeAudit(
+  model: Pick<AuditModelLike, 'db' | 'modelName'>,
+  action: AuditAction,
+  id: unknown,
+  before: Snapshot,
+  after: Snapshot,
+  session?: ClientSession,
+): Promise<void> {
+  const entry = auditEntryFor(model.modelName, action, id, before, after);
+  if (!entry) return;
+  await insertAuditEntry(entry, { session, connection: model.db as never });
+}
+
+/** Records many changes with one insert, inside the same session as the data they describe. */
+async function writeAudits(
+  model: Pick<AuditModelLike, 'db' | 'modelName'>,
+  changes: Array<{
+    action: AuditAction;
+    id: unknown;
+    before: Snapshot;
+    after: Snapshot;
+  }>,
+  session?: ClientSession,
+): Promise<void> {
+  const entries = changes
+    .map((change) =>
+      auditEntryFor(
+        model.modelName,
+        change.action,
+        change.id,
+        change.before,
+        change.after,
+      ),
+    )
+    .filter((entry) => entry !== null);
+  await insertAuditEntries(entries, {
+    session,
+    connection: model.db as never,
+  });
 }
 
 export function auditPlugin(schema: Schema, _options?: unknown): void {
@@ -242,6 +277,16 @@ export function auditPlugin(schema: Schema, _options?: unknown): void {
   schema.post('insertMany', async function (docs: unknown) {
     const model = this as AuditModelLike;
     const inserted = Array.isArray(docs) ? docs : [docs];
+    // Documents from one insertMany share a session, so their audit rows go in one insert.
+    const bySession = new Map<
+      ClientSession | undefined,
+      Array<{
+        action: AuditAction;
+        id: unknown;
+        before: Snapshot;
+        after: Snapshot;
+      }>
+    >();
     for (const doc of inserted) {
       const snapshot =
         doc && typeof (doc as { toObject?: unknown }).toObject === 'function'
@@ -257,7 +302,17 @@ export function auditPlugin(schema: Schema, _options?: unknown): void {
           ? ((doc as { $session: () => ClientSession | null }).$session() ??
             undefined)
           : undefined;
-      await writeAudit(model, 'CREATE', snapshot._id, null, snapshot, session);
+      const group = bySession.get(session) ?? [];
+      group.push({
+        action: 'CREATE',
+        id: snapshot._id,
+        before: null,
+        after: snapshot,
+      });
+      bySession.set(session, group);
+    }
+    for (const [session, changes] of bySession) {
+      await writeAudits(model, changes, session);
     }
   });
 
@@ -307,17 +362,16 @@ export function auditPlugin(schema: Schema, _options?: unknown): void {
         afterDocs.map((doc) => [String(doc?._id), doc]),
       );
 
-      for (const oldDoc of before) {
-        const after = afterById.get(String(oldDoc?._id)) ?? null;
-        await writeAudit(
-          query.model,
-          removed ? 'DELETE' : 'UPDATE',
-          oldDoc?._id,
-          oldDoc,
-          after,
-          session,
-        );
-      }
+      await writeAudits(
+        query.model,
+        before.map((oldDoc) => ({
+          action: removed ? 'DELETE' : 'UPDATE',
+          id: oldDoc?._id,
+          before: oldDoc,
+          after: afterById.get(String(oldDoc?._id)) ?? null,
+        })),
+        session,
+      );
     });
   }
 }

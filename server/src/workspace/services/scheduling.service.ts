@@ -11,6 +11,12 @@ import { type Id, zonedParts, zonedDateTimeToUtc } from './workspace-time';
 import { WorkspaceDomain } from './workspace-domain';
 
 /** Course enrollment with weekly schedules, and teacher availability slots. */
+/** Returns a settled value, or rethrows its error. */
+function settled<T>(result: PromiseSettledResult<T>): T {
+  if (result.status === 'rejected') throw result.reason;
+  return result.value;
+}
+
 export class SchedulingService extends WorkspaceDomain {
   async enrollChild(
     user: AuthenticatedUser,
@@ -20,30 +26,55 @@ export class SchedulingService extends WorkspaceDomain {
     const teacherId = this.objectId(user.id, 'user id');
     const childId = this.objectId(childIdValue, 'childId');
     const courseId = this.objectId(input.courseId, 'courseId');
-    await this.requireTeacherChild(teacherId, childId);
-    const course = await this.requireTeacherCourse(teacherId, courseId);
+
+    // These reads don't depend on each other, so they share one round trip to the database.
+    // Errors are still reported in the order the checks are listed.
+    const [
+      childResult,
+      courseResult,
+      existingResult,
+      teacherResult,
+      modulesResult,
+    ] = await Promise.allSettled([
+      this.requireTeacherChild(teacherId, childId),
+      this.requireTeacherCourse(teacherId, courseId),
+      this.enrollments.exists({ childId, courseId, isActive: true }),
+      this.teachers
+        .findOne({ _id: teacherId, isActive: true })
+        .select('meetingUrl timeZone currency')
+        .lean()
+        .exec(),
+      this.modules
+        .find({ courseId })
+        .select('_id position')
+        .sort({ position: 1, _id: 1 })
+        .lean()
+        .exec(),
+    ]);
+    const child = settled(childResult);
+    const course = settled(courseResult);
     if (!course.isActive) throw new ConflictException('Course is archived');
+    if (settled(existingResult)) {
+      throw new ConflictException('Student is already enrolled');
+    }
 
-    const existing = await this.enrollments.exists({
-      childId,
-      courseId,
-      isActive: true,
-    });
-    if (existing) throw new ConflictException('Student is already enrolled');
-
-    const classCount =
-      course.classCount ?? (await this.courseLessonCount(courseId));
+    const modules = settled(modulesResult);
+    const lessons = modules.length
+      ? await this.lessons
+          .find({ moduleId: { $in: modules.map((module) => module._id) } })
+          .select('_id title position')
+          .sort({ position: 1, _id: 1 })
+          .lean()
+          .exec()
+      : [];
+    const classCount = course.classCount ?? lessons.length;
     if (classCount < 1) {
       throw new BadRequestException(
         'Add at least one lesson or set the course class count before enrolling students',
       );
     }
 
-    const teacher = await this.teachers
-      .findOne({ _id: teacherId, isActive: true })
-      .select('meetingUrl timeZone currency')
-      .lean()
-      .exec();
+    const teacher = settled(teacherResult);
     if (!teacher) throw new NotFoundException('Teacher profile not found');
     const meetingUrl = input.meetingUrl ?? teacher.meetingUrl;
     if (!meetingUrl) {
@@ -62,21 +93,6 @@ export class SchedulingService extends WorkspaceDomain {
     );
     await this.assertScheduleHasNoClashes(teacherId, childId, scheduledAt);
 
-    const modules = await this.modules
-      .find({ courseId })
-      .select('_id position')
-      .sort({ position: 1, _id: 1 })
-      .lean()
-      .exec();
-    const lessons = modules.length
-      ? await this.lessons
-          .find({ moduleId: { $in: modules.map((module) => module._id) } })
-          .select('_id title position')
-          .sort({ position: 1, _id: 1 })
-          .lean()
-          .exec()
-      : [];
-
     return this.inTransaction(async (session) => {
       const [enrollment] = await this.enrollments.create(
         [
@@ -93,13 +109,6 @@ export class SchedulingService extends WorkspaceDomain {
         ],
         { session, ordered: true },
       );
-      const child = await this.children
-        .findById(childId)
-        .select('parentId firstName lastName')
-        .session(session)
-        .lean()
-        .exec();
-      if (!child) throw new NotFoundException('Student not found');
       const amountCents = classCount * input.feePerClassCents;
       const [invoice] = await this.invoices.create(
         [
@@ -118,7 +127,9 @@ export class SchedulingService extends WorkspaceDomain {
         ],
         { session, ordered: true },
       );
-      const classes = await this.classSessions.create(
+      // One insert for every class (and one for their audit rows) instead of a save per class:
+      // a 24-class course used to take ~50 sequential round trips here.
+      const classes = await this.classSessions.insertMany(
         scheduledAt.map((start, index) => ({
           teacherId,
           childId,
