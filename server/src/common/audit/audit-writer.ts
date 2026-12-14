@@ -61,6 +61,30 @@ export async function insertAuditEntry(
 }
 
 /**
+ * Inserts several audit entries in one round trip, so bulk writes (such as an enrollment's classes)
+ * cost one audit insert instead of one per document. Takes the same options as {@link insertAuditEntry}.
+ */
+export async function insertAuditEntries(
+  entries: AuditLog[],
+  options: {
+    session?: ClientSession;
+    connection?: Pick<Connection, 'collection'>;
+  } = {},
+): Promise<void> {
+  if (entries.length === 0) return;
+  if (entries.length === 1) return insertAuditEntry(entries[0], options);
+  const connection = options.connection ?? mongoose.connection;
+  await connection
+    .collection(AUDIT_COLLECTION)
+    .insertMany(
+      entries as never[],
+      options.session
+        ? { session: options.session, ordered: true }
+        : { ordered: true },
+    );
+}
+
+/**
  * Writes an entry for something that has already happened (an HTTP response, an email send).
  * It never throws, and does nothing while MongoDB is not connected, so audit trouble can't break
  * the operation it is describing.
